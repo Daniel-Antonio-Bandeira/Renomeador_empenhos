@@ -371,7 +371,7 @@ class App:
         self._atualizar_lista_pendentes()
 
     def _log_auto(self, texto):
-        if not hasattr(self, "log_text"):
+        if not hasattr(self, "log_text") or not self.log_text.winfo_exists():
             return
         self.log_text.config(state="normal")
         self.log_text.insert("end", texto + "\n")
@@ -665,8 +665,8 @@ class App:
         if self.voltar_para == "monitorando" and self.pasta_monitorada is not None:
             self._montar_tela_monitorando()
         elif self.voltar_para == "monitorando_auto" and self.pasta_monitorada is not None:
-            self._log_auto(f"✅ {os.path.basename(self.caminho_pdf)} → {novo_nome} (revisado manualmente)")
             self._montar_tela_monitorando_auto()
+            self._log_auto(f"✅ {os.path.basename(self.caminho_pdf)} → {novo_nome} (revisado manualmente)")
         else:
             self._montar_tela_inicial()
 
