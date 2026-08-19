@@ -41,7 +41,7 @@ try:
     #
     # Se a variável não estiver definida, cai no padrão "tesseract" (funciona
     # se o Tesseract já estiver no PATH do sistema).
-    pytesseract.pytesseract.tesseract_cmd = _os.environ.get("TESSERACT_CMD", "tesseract")
+    pytesseract.pytesseract.tesseract_cmd = r"C:\Users\Prefeitura\AppData\Local\Tesseract-OCR\tesseract.exe"
 
     OCR_DISPONIVEL = True
 except ImportError:

@@ -1,0 +1,213 @@
+"""
+Separador de lote - Renomeador de Empenhos
+--------------------------------------------------------------
+Recebe um PDF grande, resultado de um scaneamento em lote no ADF
+(vários documentos empilhados em sequência, cada um podendo ter 1 ou
+mais páginas), e separa em PDFs individuais - um por documento -
+prontos para entrar no fluxo normal de extração/renomeação já
+existente (extracao.py + nomeacao.py).
+
+COMO DETECTA ONDE UM DOCUMENTO TERMINA E OUTRO COMEÇA:
+Reaproveita os mesmos padrões de reconhecimento de TIPO de documento já
+usados em extracao.py (detectar_tipo_documento) - cada tipo tem uma
+"assinatura" que só aparece na PRIMEIRA página de cada documento.
+
+DOIS MODOS, PORQUE OS LOTES FÍSICOS SÃO SEPARADOS POR NATUREZA (ver
+também o comentário em pastas_fisicas.py sobre isso):
+
+- MODO "principal" (empenhos e extra orçamentários, os DOC_XXXX): só
+  "EMPENHO PARCELA" e "NOTA DE ORDEM DE PAGAMENTO" contam como início
+  de documento novo. Uma página com assinatura de AE/EG/EC/EE que
+  apareça nesse tipo de lote é tratada como ANEXO do empenho principal
+  (documentação de anulação/complementação/etc grampeada junto), não
+  como um documento novo - não importa se o anexo vem antes, no meio
+  ou depois das páginas do empenho principal dentro daquele documento.
+
+- MODO "anexo" (lotes escaneados só com AE/EG/EC/EE avulsos, sem
+  nenhum empenho principal junto): título de "ANULAÇÃO DE EMPENHO",
+  "COMPLEMENTAÇÃO DE EMPENHO", ou o campo "Tipo: Estimativo/Global"
+  contam como início de documento novo - esse é o caso em que esses
+  tipos SÃO os próprios documentos a separar.
+
+Qual modo usar não dá pra descobrir só pelo conteúdo (a ambiguidade é
+exatamente essa) - por isso o modo é um parâmetro explícito, escolhido
+pelo usuário (na tela do separador manual, ou ao ligar o monitoramento
+automático) de acordo com que tipo de lote está sendo escaneado naquele
+momento.
+
+VERSÃO SEM FALLBACK DE OCR: se o texto embutido de uma página não tiver
+nenhuma assinatura reconhecível (ex: cabeçalho corrompido ou ausente no
+scan), essa página é tratada como continuação, sem tentar OCR. Motivo:
+a versão com OCR (usando renderização de imagem via pdfplumber/Pillow)
+foi associada a um fechamento abrupto do programa no Windows, sem
+nenhum erro do Python visível - suspeita de crash de baixo nível numa
+biblioteca nativa. Essa versão mais simples fica sem essa camada até
+isolarmos a causa com segurança.
+"""
+
+import os
+import re
+
+import pdfplumber
+from pypdf import PdfReader, PdfWriter
+
+from config import PADRAO_TITULO_ANULACAO, PADRAO_TITULO_COMPLEMENTACAO
+from contador_minuta import obter_proxima_minuta, registrar_minutas_usadas
+
+MODOS_VALIDOS = ("principal", "anexo")
+
+
+def pagina_e_inicio_de_documento(texto, modo="principal"):
+    """
+    Diz se o TEXTO (já extraído) de uma página bate com a "assinatura"
+    de início de documento, de acordo com o modo escolhido (ver
+    docstring do módulo pra entender a diferença entre "principal" e
+    "anexo").
+    """
+    if modo not in MODOS_VALIDOS:
+        raise ValueError(f"modo inválido: {modo!r} (use 'principal' ou 'anexo')")
+
+    if modo == "principal":
+        if re.search(r"EMPENHO\s*PARCELA", texto, re.IGNORECASE):
+            return True
+        if re.search(r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO", texto, re.IGNORECASE):
+            return True
+        return False
+
+    # modo == "anexo"
+    if re.search(PADRAO_TITULO_ANULACAO, texto, re.IGNORECASE):
+        return True
+    if re.search(PADRAO_TITULO_COMPLEMENTACAO, texto, re.IGNORECASE):
+        return True
+    if re.search(
+        r"Tipo\s*(?:de\s*Empenho)?\s*:?\s*(?:Estimativo|Global)",
+        texto,
+        re.IGNORECASE,
+    ):
+        return True
+    return False
+
+
+def agrupar_paginas_por_documento(caminho_pdf_lote, modo="principal"):
+    """
+    Lê o PDF de lote página por página e agrupa em documentos, usando
+    pagina_e_inicio_de_documento (com o modo escolhido) pra decidir onde
+    corta.
+
+    Retorna uma lista de listas de índices de página (0-based), uma
+    lista por documento. Ex: [[0], [1, 2], [3]] significa: documento 1
+    = só a página 0; documento 2 = páginas 1 e 2 juntas; documento 3 =
+    só a página 3.
+
+    A primeira página do lote SEMPRE inicia um documento novo, mesmo
+    que (por algum motivo raro) não bata com nenhuma assinatura
+    conhecida - não faz sentido ela ser "continuação" de nada, já que
+    é a primeira página do arquivo inteiro.
+    """
+    grupos = []
+    grupo_atual = []
+
+    with pdfplumber.open(caminho_pdf_lote) as pdf:
+        for i, pagina in enumerate(pdf.pages):
+            texto = pagina.extract_text() or ""
+            eh_inicio = pagina_e_inicio_de_documento(texto, modo=modo)
+
+            if i == 0:
+                grupo_atual = [0]
+                continue
+
+            if eh_inicio:
+                grupos.append(grupo_atual)
+                grupo_atual = [i]
+            else:
+                grupo_atual.append(i)
+
+    if grupo_atual:
+        grupos.append(grupo_atual)
+
+    return grupos
+
+
+def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", remover_original=False):
+    """
+    Separa um PDF de lote em PDFs individuais, um por documento
+    detectado (ver agrupar_paginas_por_documento), e salva na pasta de
+    saída informada.
+
+    O parâmetro "modo" ("principal" ou "anexo") diz qual regra de corte
+    usar - ver a docstring do módulo pra entender a diferença.
+
+    A NUMERAÇÃO (a "minuta", DOC_XXXX) de cada documento gerado é
+    decidida pelo PRÓPRIO PROGRAMA - não depende do nome que o scanner
+    deu ao PDF de lote original. O número inicial vem de
+    obter_proxima_minuta() (contador_minuta.py), que continua de onde
+    parou da última vez nessa pasta, comparando o contador salvo com o
+    maior DOC_XXXX ainda visível na pasta (cobre também documentos
+    avulsos escaneados por fora do separador).
+
+    Os nomes de saída (DOC_XXXX.pdf) são de propósito pra NÃO baterem
+    com PADRAO_ARQUIVO_JA_PROCESSADO (config.py). Assim, se essa pasta
+    de saída for a mesma pasta monitorada pelo modo automático
+    (monitoramento.py), cada PDF gerado aqui é reconhecido como "ainda
+    não processado".
+
+    O parâmetro "remover_original" controla um detalhe de segurança:
+    se o chamador for apagar o PDF de lote original logo em seguida
+    (como faz monitoramento.py no modo automático), passe
+    remover_original=True: o programa escreve tudo em arquivos
+    temporários primeiro, SÓ DEPOIS apaga o lote original - assim nunca
+    existe risco de tentar sobrescrever um arquivo que ainda está sendo
+    lido.
+
+    Retorna a lista de caminhos dos PDFs individuais gerados, na ordem
+    em que os documentos apareceram no lote original.
+    """
+    grupos = agrupar_paginas_por_documento(caminho_pdf_lote, modo=modo)
+    os.makedirs(pasta_saida, exist_ok=True)
+
+    temporarios = []
+    with open(caminho_pdf_lote, "rb") as arquivo_lote:
+        reader = PdfReader(arquivo_lote)
+        for numero, indices_paginas in enumerate(grupos, start=1):
+            writer = PdfWriter()
+            for indice in indices_paginas:
+                writer.add_page(reader.pages[indice])
+
+            caminho_tmp = os.path.join(
+                pasta_saida, f".tmp_separando_{os.getpid()}_{numero:04d}.pdf"
+            )
+            with open(caminho_tmp, "wb") as saida_tmp:
+                writer.write(saida_tmp)
+            temporarios.append(caminho_tmp)
+
+    if remover_original:
+        try:
+            os.remove(caminho_pdf_lote)
+        except OSError:
+            pass
+
+    primeiro_numero, digitos = obter_proxima_minuta(pasta_saida)
+
+    caminhos_gerados = []
+    for indice, caminho_tmp in enumerate(temporarios):
+        numero = primeiro_numero + indice
+        nome_saida = f"DOC_{numero:0{digitos}d}.pdf"
+        caminho_saida = os.path.join(pasta_saida, nome_saida)
+
+        while os.path.exists(caminho_saida):
+            numero += 1
+            nome_saida = f"DOC_{numero:0{digitos}d}.pdf"
+            caminho_saida = os.path.join(pasta_saida, nome_saida)
+
+        os.replace(caminho_tmp, caminho_saida)
+        caminhos_gerados.append(caminho_saida)
+
+    ultimo_numero_usado = int(os.path.splitext(os.path.basename(caminhos_gerados[-1]))[0].split("_")[1])
+    registrar_minutas_usadas(
+        pasta_saida,
+        primeiro_numero,
+        quantidade=(ultimo_numero_usado - primeiro_numero + 1),
+        digitos=digitos,
+    )
+
+    return caminhos_gerados

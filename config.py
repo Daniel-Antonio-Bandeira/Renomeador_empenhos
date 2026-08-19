@@ -61,8 +61,15 @@ PADROES_EMPENHO = {
     "parcela": [
         r"EMPENHO\s*PARCELA\s*[:,]\s*\d+\s*-\s*(\d+)",
     ],
+    # IMPORTANTE: NÃO usar "Exercício de" como padrão de ano aqui.
+    # Em documentos "resto a pagar" (empenho feito num ano, pago só no
+    # ano seguinte), o campo "Exercício de" reflete o ano do
+    # PAGAMENTO, não o ano real do empenho/ficha/parcela - usar esse
+    # campo faria o programa nomear o arquivo com o ano errado nesses
+    # casos. Os padrões abaixo pegam o ano direto do número do
+    # empenho/ficha/parcela, que é sempre confiável independente de
+    # ser "resto a pagar" ou não.
     "ano": [
-        r"Exerc[íi]cio\s*de\s*(\d{4})",
         r"EMPENHO\s*PARCELA\s*[:,]\s*\d+\s*-\s*\d+\s*/\s*(\d{4})",
         r"da\s*Ficha[\s\S]*?\d{6,7}/(\d{4})",
         r"do\s*Empenho[\s\S]*?\d{6,7}/(\d{4})",
@@ -71,13 +78,16 @@ PADROES_EMPENHO = {
 
 # Documentos "Extra Orçamentário" (Nota de Ordem de Pagamento) têm uma
 # estrutura bem mais simples: só o número da nota e o ano importam.
+#
+# IMPORTANTE: pelo mesmo motivo do tipo "empenho" acima, NÃO usar
+# "Exercício" como padrão de ano aqui - só o ano embutido no próprio
+# número da nota é confiável em casos de "resto a pagar".
 PADROES_EXTRA_ORCAMENTARIO = {
     "numero": [
         r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO\s*N[ºo°]*\s*(\d{4,7})/\d{4}",
     ],
     "ano": [
         r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO\s*N[ºo°]*\s*\d{4,7}/(\d{4})",
-        r"Exerc[íi]cio\s*:?\s*(\d{4})",
     ],
 }
 

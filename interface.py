@@ -20,6 +20,7 @@ from extracao import extrair_dados
 from monitoramento import VigiaDePasta
 from nomeacao import montar_novo_nome, obter_prefixo
 from pastas_fisicas import calcular_divisao_pastas_fisicas
+from separador_lote import agrupar_paginas_por_documento, separar_pdf_em_documentos
 
 
 class App:
@@ -28,7 +29,7 @@ class App:
     def __init__(self, root):
         self.root = root
         self.root.title("Renomeador de Empenhos")
-        self.root.geometry("500x460")
+        self.root.geometry("500x540")
         self.caminho_pdf = None
 
         self.campos = {}  # nome_campo -> tk.StringVar
@@ -38,6 +39,7 @@ class App:
         self.pasta_monitorada = None
         self.processando_da_fila = False
         self.modo_auto = False
+        self.modo_lote = "principal"  # "principal" ou "anexo" - ver separador_lote.py
         self.pendentes = []  # lista de (caminho, motivo) que precisam revisão manual
 
         self._montar_tela_inicial()
@@ -46,11 +48,88 @@ class App:
         for widget in self.root.winfo_children():
             widget.destroy()
 
+    def _perguntar_modo_lote(self, ao_escolher):
+        """
+        Abre uma janelinha pra escolher o MODO de separação de lote
+        antes de ligar o monitoramento (ou antes do separador manual) -
+        ver a docstring de separador_lote.py pra entender a diferença
+        entre "Lote Principal" e "Lote de Anexos". Chama
+        ao_escolher(modo) com "principal" ou "anexo" assim que o
+        usuário clicar num dos dois botões.
+        """
+        janela = tk.Toplevel(self.root)
+        janela.title("Tipo de lote")
+        janela.geometry("420x260")
+        janela.transient(self.root)
+
+        # Garante que a janela apareça NA FRENTE e com foco - sem isso,
+        # no Windows ela pode abrir atrás da janela principal e parecer
+        # que "não apareceu nada".
+        janela.update_idletasks()
+        largura_root = self.root.winfo_width()
+        altura_root = self.root.winfo_height()
+        x_root = self.root.winfo_x()
+        y_root = self.root.winfo_y()
+        x = x_root + (largura_root // 2) - 210
+        y = y_root + (altura_root // 2) - 130
+        janela.geometry(f"420x260+{max(x, 0)}+{max(y, 0)}")
+
+        janela.lift()
+        janela.attributes("-topmost", True)
+        janela.after(200, lambda: janela.attributes("-topmost", False))
+        janela.focus_force()
+        janela.grab_set()  # trava a janela principal até essa aqui fechar
+
+        tk.Label(
+            janela,
+            text="Que tipo de lote você vai escanear?",
+            font=("Segoe UI", 11, "bold"),
+        ).pack(pady=(20, 15), padx=15)
+
+        def escolher(modo):
+            janela.destroy()
+            ao_escolher(modo)
+
+        tk.Button(
+            janela,
+            text="Lote Principal\n(Empenho / Extra Orçamentário)",
+            font=("Segoe UI", 10),
+            width=32,
+            height=2,
+            command=lambda: escolher("principal"),
+        ).pack(pady=6)
+
+        tk.Label(
+            janela,
+            text="AE/EG/EC/EE que aparecerem juntos são tratados como\nanexo do empenho principal, não separados.",
+            font=("Segoe UI", 8),
+            fg="gray30",
+            justify="center",
+        ).pack()
+
+        tk.Button(
+            janela,
+            text="Lote de Anexos\n(AE / EG / EC / EE avulsos)",
+            font=("Segoe UI", 10),
+            width=32,
+            height=2,
+            command=lambda: escolher("anexo"),
+        ).pack(pady=(15, 6))
+
+        tk.Label(
+            janela,
+            text="Use quando o lote tem SÓ anulações, complementações\nou empenhos estimativos/globais, sem empenho principal junto.",
+            font=("Segoe UI", 8),
+            fg="gray30",
+            justify="center",
+        ).pack()
+
     # ---------------------------------------------------------------
     # TELA INICIAL
     # ---------------------------------------------------------------
     def _montar_tela_inicial(self):
         self._limpar_tela()
+        self.root.geometry("500x540")
 
         tk.Label(
             self.root,
@@ -96,6 +175,14 @@ class App:
             command=self.abrir_calculadora_pastas,
         ).pack(pady=8)
 
+        tk.Button(
+            self.root,
+            text="Separar um PDF de lote (vários documentos juntos)",
+            font=("Segoe UI", 11),
+            width=34,
+            command=self.abrir_separador_lote,
+        ).pack(pady=8)
+
     # ---------------------------------------------------------------
     # MODO MANUAL
     # ---------------------------------------------------------------
@@ -112,11 +199,15 @@ class App:
     # MODO AUTOMÁTICO (MONITORAR PASTA)
     # ---------------------------------------------------------------
     def selecionar_pasta_para_monitorar(self):
+        self._perguntar_modo_lote(self._continuar_selecionar_pasta_monitorar)
+
+    def _continuar_selecionar_pasta_monitorar(self, modo_lote):
         pasta = filedialog.askdirectory(title="Selecione a pasta para monitorar")
         if not pasta:
             return
 
         self.modo_auto = False
+        self.modo_lote = modo_lote
         self.pasta_monitorada = pasta
         self._iniciar_monitoramento(pasta)
         self._montar_tela_monitorando()
@@ -126,7 +217,7 @@ class App:
             self.observer.stop()
             self.observer.join()
 
-        handler = VigiaDePasta(self.fila_arquivos)
+        handler = VigiaDePasta(self.fila_arquivos, modo_lote=self.modo_lote)
         self.observer = Observer()
         self.observer.schedule(handler, pasta, recursive=False)
         self.observer.start()
@@ -159,6 +250,14 @@ class App:
             font=("Segoe UI", 9),
             wraplength=460,
             fg="darkblue",
+        ).pack(pady=(0, 5))
+
+        rotulo_modo = "Lote Principal (Empenho/Extra Orçamentário)" if self.modo_lote == "principal" else "Lote de Anexos (AE/EG/EC/EE)"
+        tk.Label(
+            self.root,
+            text=f"Modo: {rotulo_modo}",
+            font=("Segoe UI", 9, "italic"),
+            fg="gray30",
         ).pack(pady=(0, 15))
 
         self.status_var = tk.StringVar(
@@ -191,11 +290,15 @@ class App:
     # MODO 100% AUTOMÁTICO (SEM CONFIRMAR)
     # ---------------------------------------------------------------
     def selecionar_pasta_para_monitorar_auto(self):
+        self._perguntar_modo_lote(self._continuar_selecionar_pasta_monitorar_auto)
+
+    def _continuar_selecionar_pasta_monitorar_auto(self, modo_lote):
         pasta = filedialog.askdirectory(title="Selecione a pasta para monitorar")
         if not pasta:
             return
 
         self.modo_auto = True
+        self.modo_lote = modo_lote
         self.pasta_monitorada = pasta
         self.pendentes = []
         self._iniciar_monitoramento(pasta)
@@ -217,6 +320,14 @@ class App:
             font=("Segoe UI", 9),
             wraplength=520,
             fg="darkblue",
+        ).pack(pady=(0, 5))
+
+        rotulo_modo = "Lote Principal (Empenho/Extra Orçamentário)" if self.modo_lote == "principal" else "Lote de Anexos (AE/EG/EC/EE)"
+        tk.Label(
+            self.root,
+            text=f"Modo: {rotulo_modo}",
+            font=("Segoe UI", 9, "italic"),
+            fg="gray30",
         ).pack(pady=(0, 10))
 
         tk.Label(
@@ -647,6 +758,188 @@ class App:
             font=("Segoe UI", 11),
             command=self._montar_tela_inicial,
         ).pack(pady=10)
+
+    # ---------------------------------------------------------------
+    # SEPARADOR DE PDF DE LOTE (VÁRIOS DOCUMENTOS JUNTOS)
+    # ---------------------------------------------------------------
+    def abrir_separador_lote(self):
+        self.pdf_lote = None
+        self.pasta_saida_lote = None
+        self.modo_lote_separador_var = tk.StringVar(value="principal")
+        self._montar_tela_separador_lote()
+
+    def _montar_tela_separador_lote(self):
+        self._limpar_tela()
+        self.root.geometry("520x540")
+
+        tk.Label(
+            self.root,
+            text="Separar PDF de lote",
+            font=("Segoe UI", 14, "bold"),
+        ).pack(pady=(20, 5))
+
+        tk.Label(
+            self.root,
+            text=(
+                "Escolha um PDF com vários documentos escaneados juntos "
+                "(ex: escaneou uma pilha inteira no ADF de uma vez). O "
+                "programa identifica onde cada documento começa e separa "
+                "em PDFs individuais (DOC_XXXX), continuando a numeração "
+                "de onde parou da última vez nessa pasta - prontos para "
+                "renomear."
+            ),
+            font=("Segoe UI", 9),
+            fg="gray30",
+            wraplength=460,
+            justify="left",
+        ).pack(pady=(0, 10), padx=20)
+
+        modo_frame = tk.LabelFrame(self.root, text="Tipo de lote", font=("Segoe UI", 9, "bold"))
+        modo_frame.pack(pady=8, padx=20, fill="x")
+
+        tk.Radiobutton(
+            modo_frame,
+            text="Lote Principal (Empenho / Extra Orçamentário)",
+            variable=self.modo_lote_separador_var,
+            value="principal",
+            font=("Segoe UI", 9),
+        ).pack(anchor="w", padx=10, pady=(8, 0))
+        tk.Label(
+            modo_frame,
+            text="AE/EG/EC/EE que aparecerem juntos são tratados como anexo,\nnão separados como documento novo.",
+            font=("Segoe UI", 8),
+            fg="gray30",
+            justify="left",
+        ).pack(anchor="w", padx=28)
+
+        tk.Radiobutton(
+            modo_frame,
+            text="Lote de Anexos (AE / EG / EC / EE avulsos)",
+            variable=self.modo_lote_separador_var,
+            value="anexo",
+            font=("Segoe UI", 9),
+        ).pack(anchor="w", padx=10, pady=(8, 0))
+        tk.Label(
+            modo_frame,
+            text="Use quando o lote tem SÓ anulações, complementações ou\nempenhos estimativos/globais, sem empenho principal junto.",
+            font=("Segoe UI", 8),
+            fg="gray30",
+            justify="left",
+        ).pack(anchor="w", padx=28, pady=(0, 8))
+
+        pdf_frame = tk.Frame(self.root)
+        pdf_frame.pack(pady=10, padx=20, fill="x")
+
+        self.pdf_lote_var = tk.StringVar(value="Nenhum PDF selecionado")
+        tk.Label(
+            pdf_frame,
+            textvariable=self.pdf_lote_var,
+            font=("Segoe UI", 9),
+            fg="darkblue",
+            wraplength=340,
+            justify="left",
+        ).pack(side="left", fill="x", expand=True)
+
+        tk.Button(
+            pdf_frame,
+            text="Escolher PDF...",
+            font=("Segoe UI", 9),
+            command=self._selecionar_pdf_lote,
+        ).pack(side="right", padx=5)
+
+        pasta_frame = tk.Frame(self.root)
+        pasta_frame.pack(pady=10, padx=20, fill="x")
+
+        self.pasta_saida_lote_var = tk.StringVar(
+            value="Pasta de saída: mesma pasta do PDF (padrão)"
+        )
+        tk.Label(
+            pasta_frame,
+            textvariable=self.pasta_saida_lote_var,
+            font=("Segoe UI", 9),
+            fg="darkblue",
+            wraplength=340,
+            justify="left",
+        ).pack(side="left", fill="x", expand=True)
+
+        tk.Button(
+            pasta_frame,
+            text="Escolher pasta de saída...",
+            font=("Segoe UI", 9),
+            command=self._selecionar_pasta_saida_lote,
+        ).pack(side="right", padx=5)
+
+        tk.Button(
+            self.root,
+            text="Separar em documentos",
+            font=("Segoe UI", 11),
+            bg="#2e7d32",
+            fg="white",
+            command=self._executar_separacao_lote,
+        ).pack(pady=20)
+
+        tk.Button(
+            self.root,
+            text="Voltar",
+            font=("Segoe UI", 11),
+            command=self._montar_tela_inicial,
+        ).pack(pady=5)
+
+    def _selecionar_pdf_lote(self):
+        caminho = filedialog.askopenfilename(
+            title="Selecione o PDF de lote (vários documentos)",
+            filetypes=[("Arquivos PDF", "*.pdf")],
+        )
+        if not caminho:
+            return
+        self.pdf_lote = caminho
+        self.pdf_lote_var.set(caminho)
+
+    def _selecionar_pasta_saida_lote(self):
+        pasta = filedialog.askdirectory(title="Selecione a pasta de saída")
+        if not pasta:
+            return
+        self.pasta_saida_lote = pasta
+        self.pasta_saida_lote_var.set(pasta)
+
+    def _executar_separacao_lote(self):
+        if not self.pdf_lote:
+            messagebox.showwarning("Escolha um PDF", "Selecione o PDF de lote primeiro.")
+            return
+
+        pasta_saida = self.pasta_saida_lote or os.path.dirname(self.pdf_lote)
+        modo = self.modo_lote_separador_var.get()
+
+        try:
+            grupos = agrupar_paginas_por_documento(self.pdf_lote, modo=modo)
+        except Exception as e:
+            messagebox.showerror("Erro ao ler PDF", f"Não consegui ler o PDF:\n{e}")
+            return
+
+        if len(grupos) <= 1:
+            messagebox.showinfo(
+                "Só um documento",
+                "Não encontrei mais de um documento nesse PDF - ele já "
+                "parece ser um documento único. Nenhum arquivo novo foi "
+                "criado; use o modo normal para renomeá-lo.",
+            )
+            return
+
+        try:
+            gerados = separar_pdf_em_documentos(self.pdf_lote, pasta_saida, modo=modo)
+        except Exception as e:
+            messagebox.showerror("Erro ao separar", f"Não consegui separar o PDF:\n{e}")
+            return
+
+        nomes_gerados = "\n".join(os.path.basename(c) for c in gerados)
+        messagebox.showinfo(
+            "Pronto!",
+            f"Separado em {len(gerados)} documento(s) na pasta:\n{pasta_saida}\n\n"
+            f"{nomes_gerados}\n\n"
+            "Use o modo \"Selecionar um PDF avulso\" ou monitore essa "
+            "pasta para renomeá-los normalmente.",
+        )
+        self._montar_tela_inicial()
 
     def _selecionar_pasta_calculadora(self):
         pasta = filedialog.askdirectory(title="Selecione a pasta com os PDFs escaneados")
