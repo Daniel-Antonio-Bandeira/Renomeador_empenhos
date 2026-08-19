@@ -41,17 +41,33 @@ def arquivo_esta_estavel(caminho, checagens=3, intervalo=0.5):
     return True
 
 
-def _separar_se_for_lote(caminho, modo="principal"):
+def _separar_se_for_lote(caminho, fila_saida, vigia, modo="principal"):
     """
     Checa se o PDF que acabou de chegar tem mais de um documento dentro
     (foi escaneado em lote no ADF). Se tiver, separa em PDFs individuais
-    NA MESMA pasta, apaga o arquivo de lote original, e retorna True -
-    nesse caso NÃO bota nada na fila aqui: os PDFs individuais recém
-    criados disparam novos eventos no watchdog (on_created ou on_moved,
-    dependendo do sistema operacional - ver VigiaDePasta), e como o
-    nome deles não bate com PADRAO_ARQUIVO_JA_PROCESSADO, cada um entra
-    sozinho na fila daqui a pouco, exatamente como se tivessem sido
-    escaneados um de cada vez.
+    NA MESMA pasta, apaga o arquivo de lote original, e bota CADA
+    documento gerado direto na fila (fila_saida) - sem depender de o
+    watchdog "perceber" sozinho essas renomeações.
+
+    IMPORTANTE - por que botar direto na fila em vez de confiar no
+    watchdog: numa versão anterior, a ideia era deixar cada renomeação
+    (dos arquivos temporários pros nomes finais DOC_XXXX) disparar um
+    evento novo no watchdog (on_moved), que aí colocava o arquivo na
+    fila sozinho. Isso funciona bem a maior parte do tempo, mas o
+    Windows pode PERDER ou AGRUPAR eventos de sistema de arquivos
+    quando várias renomeações acontecem muito rápido, uma atrás da
+    outra, na mesma pasta - o que é exatamente o que acontece aqui num
+    lote com vários documentos. Resultado: os arquivos ficavam
+    separados e com o nome certo na pasta, mas nunca entravam na fila
+    de renomeação automática.
+
+    Só que, em sistemas onde o watchdog NÃO perde o evento (ex: Linux),
+    isso criava um problema NOVO: o mesmo arquivo gerado aqui também
+    dispara um evento "de verdade" no watchdog, que tentaria colocar
+    ele na fila de novo, duplicado. Por isso cada caminho gerado é
+    marcado em vigia._marcar_para_ignorar() ANTES de seguir - assim, se
+    o watchdog também perceber essa mesma renomeação, ele sabe que já
+    foi tratada e não faz nada.
 
     O parâmetro "modo" ("principal" ou "anexo") é repassado direto pra
     separar_pdf_em_documentos - ver a docstring dele/de separador_lote.py
@@ -75,7 +91,11 @@ def _separar_se_for_lote(caminho, modo="principal"):
         return False
 
     pasta = os.path.dirname(caminho)
-    separar_pdf_em_documentos(caminho, pasta, modo=modo, remover_original=True)
+    gerados = separar_pdf_em_documentos(caminho, pasta, modo=modo, remover_original=True)
+
+    for caminho_gerado in gerados:
+        vigia._marcar_para_ignorar(caminho_gerado)
+        fila_saida.put(caminho_gerado)
 
     return True
 
@@ -91,22 +111,39 @@ class VigiaDePasta(FileSystemEventHandler):
 
     Escuta tanto "on_created" (arquivo novo escrito do zero - o caso do
     scanner) quanto "on_moved" (arquivo que apareceu por ter sido
-    RENOMEADO/MOVIDO pra dentro da pasta monitorada). Isso é essencial
-    pro separador de lote: ele escreve cada documento separado num nome
-    temporário e depois renomeia pro nome final (DOC_XXXX.pdf) - e como
-    a origem e o destino dessa renomeação estão dentro da MESMA pasta
-    monitorada, o sistema operacional avisa isso como "moved", não como
-    "created". Sem tratar "on_moved" aqui, os documentos gerados pelo
-    separador de lote nunca entravam na fila automaticamente - ficavam
-    "invisíveis" pro vigia, mesmo já estando na pasta.
+    RENOMEADO/MOVIDO pra dentro da pasta monitorada) - esse segundo caso
+    fica como rede de segurança geral (ex: alguém move um PDF de outra
+    pasta pra dentro da monitorada).
+
+    Arquivos que o PRÓPRIO separador de lote gera (ver
+    _separar_se_for_lote) já são colocados na fila diretamente, sem
+    depender de evento nenhum - mas em sistemas onde o watchdog TAMBÉM
+    detecta essa mesma renomeação (ex: Linux), isso duplicaria a fila.
+    Por isso existe o conjunto _ignorar: cada caminho gerado pelo
+    separador é marcado ali, e checado (uma única vez, "consumindo" a
+    marca) antes de qualquer arquivo ser colocado na fila por esse
+    caminho normal de evento - assim nunca processa o mesmo arquivo
+    duas vezes, não importa o sistema operacional.
     """
 
     def __init__(self, fila_saida, modo_lote="principal"):
         super().__init__()
         self.fila_saida = fila_saida
         self.modo_lote = modo_lote
-        self._lotes_em_andamento = 0
-        self._lock_lotes = threading.Lock()
+        self._ignorar = set()
+        self._lock_ignorar = threading.Lock()
+
+    def _marcar_para_ignorar(self, caminho):
+        with self._lock_ignorar:
+            self._ignorar.add(os.path.abspath(caminho))
+
+    def _deve_ignorar(self, caminho):
+        caminho_abs = os.path.abspath(caminho)
+        with self._lock_ignorar:
+            if caminho_abs in self._ignorar:
+                self._ignorar.discard(caminho_abs)
+                return True
+        return False
 
     def on_created(self, event):
         if event.is_directory:
@@ -123,28 +160,21 @@ class VigiaDePasta(FileSystemEventHandler):
         if not nome_arquivo.lower().endswith(".pdf"):
             return
         if PADRAO_ARQUIVO_JA_PROCESSADO.match(nome_arquivo):
-            return
-
-        with self._lock_lotes:
-            if self._lotes_em_andamento > 0:
-                return  # evento provavelmente é a própria separação renomeando arquivos, ignora
+            return  # já é um nome que o programa mesmo gerou, ignora
 
         # Roda a espera de estabilidade numa thread separada, pra não
         # travar o watchdog, e só bota na fila quando o arquivo estiver
-        # pronto de verdade.
+        # pronto de verdade. A checagem de "_deve_ignorar" acontece só
+        # DEPOIS dessa espera (dá tempo de sobra pro separador de lote,
+        # rodando em outra thread, marcar o caminho antes da gente
+        # chegar na hora de decidir se enfileira ou não).
         def esperar_e_enfileirar(caminho):
             if not arquivo_esta_estavel(caminho):
                 return
-
-            with self._lock_lotes:
-                self._lotes_em_andamento += 1
-            try:
-                if _separar_se_for_lote(caminho, modo=self.modo_lote):
-                    return
-            finally:
-                with self._lock_lotes:
-                    self._lotes_em_andamento -= 1
-
+            if _separar_se_for_lote(caminho, self.fila_saida, self, modo=self.modo_lote):
+                return  # já colocou cada documento gerado na fila
+            if self._deve_ignorar(caminho):
+                return  # esse próprio arquivo já foi enfileirado por outro caminho
             self.fila_saida.put(caminho)
 
         threading.Thread(

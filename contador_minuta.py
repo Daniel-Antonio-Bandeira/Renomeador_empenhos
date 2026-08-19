@@ -20,11 +20,16 @@ controle próprio (".minuta_contador.json", não é um documento, só um
 marcador interno) na pasta monitorada - ele sobrevive independente de
 quantos documentos já foram renomeados e perderam o DOC_XXXX visível.
 
-PRIMEIRA VEZ NUMA PASTA (sem contador salvo ainda): tenta inicializar
-buscando o maior DOC_XXXX ainda visível na pasta (arquivos que ainda
-não foram renomeados) - e se não achar nenhum, começa do 1. Depois
-dessa primeira vez, sempre usa o valor salvo, nunca mais volta a
-escanear a pasta.
+MAS TAMBÉM PRECISA COBRIR O CASO CONTRÁRIO: documentos avulsos (que não
+passam pelo separador de lote - ex: um empenho de 15+ páginas que não
+cabe no ADF, escaneado e processado sozinho) NUNCA tocam nesse
+contador, mas SE forem do tipo "empenho"/"extra_orcamentario", eles
+preservam o DOC_XXXX no nome final pra sempre. Por isso, toda vez que
+decide o próximo número, o programa compara DUAS fontes - o que está
+salvo no contador E o maior DOC_XXXX ainda visível na pasta nesse
+momento - e usa a MAIOR das duas. Isso garante que um avulso escaneado
+"por fora" nunca seja esquecido, mesmo que o contador ainda não saiba
+dele.
 """
 
 import json
@@ -43,9 +48,11 @@ def _caminho_contador(pasta):
 def _maior_doc_visivel_na_pasta(pasta):
     """
     Varre a pasta procurando o maior número DOC_XXXX ainda visível no
-    início de algum nome de arquivo - usado só na primeira vez, pra
-    "adivinhar" um ponto de partida razoável antes de existir o
-    contador salvo. Retorna None se não achar nenhum.
+    início de algum nome de arquivo - roda TODA vez que uma próxima
+    minuta é decidida (não só na primeira vez), justamente pra pegar
+    documentos avulsos que não passaram pelo separador de lote, mas que
+    preservam o DOC_XXXX no nome (tipos "empenho" e
+    "extra_orcamentario"). Retorna None se não achar nenhum.
     """
     maior = None
     for nome in os.listdir(pasta):
@@ -64,17 +71,32 @@ def obter_proxima_minuta(pasta, digitos_padrao=4):
     manter, baseada no que já foi usado antes (ex: se sempre foi
     DOC_0099, mantém 4 dígitos; se um dia passar de DOC_9999, os
     dígitos aumentam sozinhos pra caber o número, sem truncar nada).
+
+    Compara DUAS fontes e usa a MAIOR:
+    1. O que está salvo no contador (".minuta_contador.json"), se
+       existir.
+    2. O maior DOC_XXXX ainda visível na pasta agora - pega o caso de
+       um documento avulso escaneado por fora do separador de lote
+       (ver docstring do módulo).
     """
+    digitos = digitos_padrao
+    proximo_pelo_contador = None
+
     caminho = _caminho_contador(pasta)
     if os.path.exists(caminho):
         with open(caminho, "r", encoding="utf-8") as f:
             dados = json.load(f)
-        return dados["ultimo"] + 1, dados.get("digitos", digitos_padrao)
+        proximo_pelo_contador = dados["ultimo"] + 1
+        digitos = dados.get("digitos", digitos_padrao)
 
-    maior_encontrado = _maior_doc_visivel_na_pasta(pasta)
-    if maior_encontrado is None:
-        return 1, digitos_padrao
-    return maior_encontrado + 1, digitos_padrao
+    maior_visivel = _maior_doc_visivel_na_pasta(pasta)
+    proximo_pela_pasta = (maior_visivel + 1) if maior_visivel is not None else None
+
+    candidatos = [n for n in (proximo_pelo_contador, proximo_pela_pasta) if n is not None]
+    if not candidatos:
+        return 1, digitos
+
+    return max(candidatos), digitos
 
 
 def registrar_minutas_usadas(pasta, primeiro_numero, quantidade, digitos):

@@ -4,17 +4,16 @@ Diagnóstico do separador de lote - Renomeador de Empenhos
 Roda LOCALMENTE, na pasta do projeto, pra descobrir por que um PDF de
 lote não separou como deveria.
 
-COMO USAR:
-    python diagnostico_separador.py "caminho\\do\\pdf_problematico.pdf"
+COMO USAR (visão geral, todas as páginas - 6 primeiras linhas de cada):
+    python diagnostico_separador.py "caminho\\do\\pdf.pdf"
 
-Isso mostra, PÁGINA POR PÁGINA:
-- se o programa reconheceu ali um "início de documento" ou não (e por quê)
-- o texto bruto que o pdfplumber conseguiu extrair daquela página
+COMO USAR (uma página específica, texto INTEIRO, sem cortar):
+    python diagnostico_separador.py "caminho\\do\\pdf.pdf" principal 4
 
-Se uma página que deveria ser início de documento aparecer como "NÃO
-reconhecida", o texto impresso abaixo dela mostra o motivo: ou o texto
-saiu vazio/corrompido (problema de OCR do scanner), ou o cabeçalho está
-escrito de um jeito que o regex não esperava.
+O terceiro argumento (opcional) é o número da página (1-based) que você
+quer ver completa - útil quando a assinatura de início de documento
+pode estar mais pra baixo na página, ou corrompida pelo OCR, e as 6
+primeiras linhas não são suficientes pra enxergar isso.
 """
 
 import sys
@@ -25,12 +24,14 @@ from config import PADRAO_TITULO_ANULACAO, PADRAO_TITULO_COMPLEMENTACAO
 from separador_lote import pagina_e_inicio_de_documento
 
 if len(sys.argv) < 2:
-    print('Uso: python diagnostico_separador.py "caminho\\do\\pdf.pdf" [modo]')
+    print('Uso: python diagnostico_separador.py "caminho\\do\\pdf.pdf" [modo] [pagina]')
     print('modo = "principal" (padrão) ou "anexo"')
+    print('pagina = número da página (1-based) pra ver o texto INTEIRO dela')
     sys.exit(1)
 
 caminho_pdf = sys.argv[1]
 modo = sys.argv[2] if len(sys.argv) > 2 else "principal"
+pagina_especifica = int(sys.argv[3]) if len(sys.argv) > 3 else None
 
 print(f"Analisando: {caminho_pdf}")
 print(f"Modo: {modo}")
@@ -38,19 +39,32 @@ print("=" * 70)
 
 with pdfplumber.open(caminho_pdf) as pdf:
     for i, pagina in enumerate(pdf.pages):
+        numero_pagina = i + 1
+
+        if pagina_especifica is not None and numero_pagina != pagina_especifica:
+            continue
+
         texto = pagina.extract_text() or ""
         eh_inicio = pagina_e_inicio_de_documento(texto, modo=modo)
 
         marca = ">>> INÍCIO DE DOCUMENTO <<<" if eh_inicio else "    (continuação)"
-        print(f"\n--- Página {i + 1} --- {marca}")
+        print(f"\n--- Página {numero_pagina} --- {marca}")
 
         if not texto.strip():
             print("    [AVISO] O texto extraído dessa página veio VAZIO -")
             print("    provável problema de OCR/scan (a mesma situação que")
             print("    já acontece às vezes na extração normal de dados).")
+            continue
+
+        if pagina_especifica is not None:
+            # Modo "página inteira" - mostra TUDO, sem cortar, e destaca
+            # qualquer linha que contenha "EMPENHO" (mesmo corrompido
+            # perto disso) pra facilitar achar um cabeçalho escondido
+            for linha in texto.strip().split("\n"):
+                marca_linha = "  <-- contém 'EMPENHO'" if "EMPENH" in linha.upper() else ""
+                print(f"    | {linha}{marca_linha}")
         else:
-            # Mostra só as primeiras linhas, pra não poluir - normalmente
-            # o cabeçalho (o que interessa aqui) está no topo da página
+            # Modo "visão geral" - só as 6 primeiras linhas
             linhas = texto.strip().split("\n")[:6]
             for linha in linhas:
                 print(f"    | {linha}")
