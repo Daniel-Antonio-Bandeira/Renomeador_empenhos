@@ -84,10 +84,10 @@ PADROES_EMPENHO = {
 # número da nota é confiável em casos de "resto a pagar".
 PADROES_EXTRA_ORCAMENTARIO = {
     "numero": [
-        r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO\s*N[ºo°]*\s*(\d{4,7})/\d{4}",
+        r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO\s*N[ºo°']*\s*(\d{4,7})/\d{4}",
     ],
     "ano": [
-        r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO\s*N[ºo°]*\s*\d{4,7}/(\d{4})",
+        r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO\s*N[ºo°']*\s*\d{4,7}/(\d{4})",
     ],
 }
 
@@ -253,4 +253,4 @@ PADRAO_ARQUIVO_JA_PROCESSADO = re.compile(
 # beneficiam do fallback de OCR em extracao.py, porque são justamente os
 # PDFs escaneados em lote (mais sujeitos a essa camada de OCR malfeita da
 # impressora).
-TIPOS_COM_FALLBACK_OCR_NUMERO = {"empenho_tipo", "anulacao_empenho", "complementacao_empenho"}
+TIPOS_COM_FALLBACK_OCR_NUMERO = {"empenho_tipo", "anulacao_empenho", "complementacao_empenho", "extra_orcamentario"}
