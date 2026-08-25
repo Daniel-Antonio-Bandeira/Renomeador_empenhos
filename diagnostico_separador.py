@@ -45,7 +45,7 @@ with pdfplumber.open(caminho_pdf) as pdf:
             continue
 
         texto = pagina.extract_text() or ""
-        eh_inicio = pagina_e_inicio_de_documento(texto, modo=modo)
+        eh_inicio = pagina_e_inicio_de_documento(texto, modo=modo, pagina=pagina)
 
         marca = ">>> INÍCIO DE DOCUMENTO <<<" if eh_inicio else "    (continuação)"
         print(f"\n--- Página {numero_pagina} --- {marca}")

@@ -15,14 +15,14 @@ import threading
 import time
 
 from watchdog.events import FileSystemEventHandler
-
+from utils.arquivo import aguardar_arquivo_livre
 from config import PADRAO_ARQUIVO_JA_PROCESSADO
 from separador_lote import agrupar_paginas_por_documento, separar_pdf_em_documentos
 
 
 def arquivo_esta_estavel(caminho, checagens=3, intervalo=0.5):
     """
-    Espera o tamanho do arquivo parar de mudar antes de processar.
+    Espera o tamanho do arquivo parar de mudar E o arquivo estar livre para escrita.
     Evita ler um PDF que o scanner ainda está gravando.
     """
     tamanho_anterior = -1
@@ -38,7 +38,9 @@ def arquivo_esta_estavel(caminho, checagens=3, intervalo=0.5):
             estavel_desde = 0
         tamanho_anterior = tamanho_atual
         time.sleep(intervalo)
-    return True
+    
+    # NOVO: Verifica se o arquivo está livre para escrita
+    return aguardar_arquivo_livre(caminho)
 
 
 def _separar_se_for_lote(caminho, fila_saida, vigia, modo="principal"):

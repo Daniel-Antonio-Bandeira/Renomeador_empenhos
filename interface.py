@@ -21,7 +21,7 @@ from monitoramento import VigiaDePasta
 from nomeacao import montar_novo_nome, obter_prefixo
 from pastas_fisicas import calcular_divisao_pastas_fisicas
 from separador_lote import agrupar_paginas_por_documento, separar_pdf_em_documentos
-
+from utils.arquivo import renomear_com_retry
 
 class App:
     INTERVALO_VERIFICACAO_FILA_MS = 800
@@ -459,7 +459,9 @@ class App:
             novo_caminho = os.path.join(pasta, novo_nome)
 
         try:
-            os.rename(caminho, novo_caminho)
+            # ANTES: os.rename(caminho, novo_caminho)
+            if not renomear_com_retry(caminho, novo_caminho):
+                raise OSError(f"Arquivo permaneceu travado após múltiplas tentativas: {caminho}")
         except Exception as e:
             self._log_auto(f"❌ Erro ao renomear {nome_arquivo}: {e}")
             self._adicionar_pendente(caminho, "erro ao renomear")
@@ -654,7 +656,9 @@ class App:
                 return
 
         try:
-            os.rename(self.caminho_pdf, novo_caminho)
+            # ANTES: os.rename(self.caminho_pdf, novo_caminho)
+            if not renomear_com_retry(self.caminho_pdf, novo_caminho):
+                raise OSError(f"Arquivo permaneceu travado após múltiplas tentativas: {self.caminho_pdf}")
         except Exception as e:
             messagebox.showerror("Erro ao renomear", f"Não consegui renomear:\n{e}")
             return

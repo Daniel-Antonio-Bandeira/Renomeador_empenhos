@@ -47,31 +47,86 @@ isolarmos a causa com segurança.
 
 import os
 import re
-
 import pdfplumber
+
 from pypdf import PdfReader, PdfWriter
+import logging
+log = logging.getLogger(__name__)
 
 from config import PADRAO_TITULO_ANULACAO, PADRAO_TITULO_COMPLEMENTACAO
 from contador_minuta import obter_proxima_minuta, registrar_minutas_usadas
+from utils.arquivo import remover_com_retry, renomear_com_retry
 
 MODOS_VALIDOS = ("principal", "anexo")
 
 
-def pagina_e_inicio_de_documento(texto, modo="principal"):
+def _pagina_tem_cabecalho_empenho_por_posicao(pagina):
+    """
+    Detecta 'EMPENHO PARCELA' pela POSIÇÃO das palavras na página.
+    O pdfplumber acerta a posição mesmo quando o texto está corrompido pelo OCR.
+    
+    Procura por uma palavra contendo "PARCEL" (cobre PARCELA, PARCEL, PARCEL T A, etc)
+    e verifica se há "EMPENHO" nas palavras próximas (mesma linha ou anteriores).
+    """
+    try:
+        palavras = pagina.extract_words()
+    except Exception:
+        return False
+
+    # Procura palavra que contenha "PARCEL" (cobre PARCELA, PARCEL, PARCEL T A, etc)
+    idx_parcela = next(
+        (i for i, p in enumerate(palavras) if "PARCEL" in p["text"].upper()),
+        None
+    )
+    if idx_parcela is None:
+        return False
+
+    # Verifica se há "EMPENHO" nas palavras próximas (mesma linha ou 3 anteriores)
+    # Usa posição vertical (top) para detectar mesma linha
+    parcela_top = palavras[idx_parcela]["top"]
+    parcela_bottom = palavras[idx_parcela]["bottom"]
+    
+    for i in range(max(0, idx_parcela - 5), idx_parcela):
+        palavra = palavras[i]
+        if "EMPENHO" in palavra["text"].upper():
+            # Verifica se está na mesma região vertical (mesma linha ou header)
+            if (palavra["top"] <= parcela_bottom and 
+                palavra["bottom"] >= parcela_top):
+                return True
+            # Mesmo se não for exatamente mesma linha, se estiver muito próximo verticalmente
+            if abs(palavra["top"] - parcela_top) < 30:
+                return True
+
+    return False
+
+
+def pagina_e_inicio_de_documento(texto, modo="principal", pagina=None):
     """
     Diz se o TEXTO (já extraído) de uma página bate com a "assinatura"
     de início de documento, de acordo com o modo escolhido (ver
     docstring do módulo pra entender a diferença entre "principal" e
     "anexo").
+    
+    Se `pagina` (objeto pdfplumber.Page) for fornecido, usa fallback
+    baseado na POSIÇÃO das palavras para detectar cabeçalhos corrompidos
+    pelo OCR que o regex no texto não consegue pegar.
     """
     if modo not in MODOS_VALIDOS:
         raise ValueError(f"modo inválido: {modo!r} (use 'principal' ou 'anexo')")
 
     if modo == "principal":
+        # 1. Regex no texto (rápido, funciona na maioria dos casos)
         if re.search(r"EMPENHO\s*PARCELA", texto, re.IGNORECASE):
             return True
         if re.search(r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO", texto, re.IGNORECASE):
             return True
+        
+        # 2. FALLBACK: Detecção por posição (se pdfplumber page disponível)
+        # Útil quando OCR corrompe "EMPENHO PARCELA" -> "EMPENHO PARCEL T A:" etc
+        if pagina is not None:
+            if _pagina_tem_cabecalho_empenho_por_posicao(pagina):
+                return True
+        
         return False
 
     # modo == "anexo"
@@ -110,7 +165,8 @@ def agrupar_paginas_por_documento(caminho_pdf_lote, modo="principal"):
     with pdfplumber.open(caminho_pdf_lote) as pdf:
         for i, pagina in enumerate(pdf.pages):
             texto = pagina.extract_text() or ""
-            eh_inicio = pagina_e_inicio_de_documento(texto, modo=modo)
+            # Passa o objeto pagina para fallback por posição (OCR corrompido)
+            eh_inicio = pagina_e_inicio_de_documento(texto, modo=modo, pagina=pagina)
 
             if i == 0:
                 grupo_atual = [0]
@@ -182,7 +238,9 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
 
     if remover_original:
         try:
-            os.remove(caminho_pdf_lote)
+            # ANTES: os.remove(caminho_pdf_lote)
+            if not remover_com_retry(caminho_pdf_lote):
+                log.warning(f"Não foi possível remover lote original (travado): {caminho_pdf_lote}")
         except OSError:
             pass
 
@@ -199,7 +257,9 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
             nome_saida = f"DOC_{numero:0{digitos}d}.pdf"
             caminho_saida = os.path.join(pasta_saida, nome_saida)
 
-        os.replace(caminho_tmp, caminho_saida)
+        # ANTES: os.replace(caminho_tmp, caminho_saida)
+        if not renomear_com_retry(caminho_tmp, caminho_saida):
+            raise OSError(f"Falha ao mover temporário para final (travado): {caminho_tmp} -> {caminho_saida}")
         caminhos_gerados.append(caminho_saida)
 
     ultimo_numero_usado = int(os.path.splitext(os.path.basename(caminhos_gerados[-1]))[0].split("_")[1])
