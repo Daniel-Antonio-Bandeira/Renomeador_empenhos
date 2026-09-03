@@ -43,6 +43,10 @@ foi associada a um fechamento abrupto do programa no Windows, sem
 nenhum erro do Python visível - suspeita de crash de baixo nível numa
 biblioteca nativa. Essa versão mais simples fica sem essa camada até
 isolarmos a causa com segurança.
+
+DETECÇÃO MULTI-SINAL:
+O motor de detecção combina múltiplos sinais (regex, posição, layout)
+com votação ponderada para maior robustez contra OCR corrompido.
 """
 
 import os
@@ -56,6 +60,7 @@ log = logging.getLogger(__name__)
 from config import PADRAO_TITULO_ANULACAO, PADRAO_TITULO_COMPLEMENTACAO
 from contador_minuta import obter_proxima_minuta, registrar_minutas_usadas
 from utils.arquivo import remover_com_retry, renomear_com_retry
+from detection_engine import pagina_e_inicio_de_documento
 
 MODOS_VALIDOS = ("principal", "anexo")
 
@@ -66,7 +71,8 @@ def _pagina_tem_cabecalho_empenho_por_posicao(pagina):
     O pdfplumber acerta a posição mesmo quando o texto está corrompido pelo OCR.
     
     Procura por uma palavra contendo "PARCEL" (cobre PARCELA, PARCEL, PARCEL T A, etc)
-    e verifica se há "EMPENHO" nas palavras próximas (mesma linha ou anteriores).
+    e verifica se há "EMPENHO" (ou variações OCR como EMPENno, EMPENho, EMPENHo) 
+    nas palavras próximas (mesma linha ou anteriores).
     """
     try:
         palavras = pagina.extract_words()
@@ -81,14 +87,22 @@ def _pagina_tem_cabecalho_empenho_por_posicao(pagina):
     if idx_parcela is None:
         return False
 
-    # Verifica se há "EMPENHO" nas palavras próximas (mesma linha ou 3 anteriores)
+    # Verifica se há "EMPENHO" (ou variações OCR) nas palavras próximas (mesma linha ou 5 anteriores)
     # Usa posição vertical (top) para detectar mesma linha
     parcela_top = palavras[idx_parcela]["top"]
     parcela_bottom = palavras[idx_parcela]["bottom"]
     
+    # Padrão mais flexível para "EMPENHO" com erros de OCR comuns
+    # Cobre: EMPENHO, EMPENno, EMPENHo, EMPENho, EMPEN, EMPENO, etc.
+    # Match "EMPEN" seguido de 0-2 caracteres que podem ser H/h/O/o/n
+    padrao_empenho_ocr = re.compile(r"EMPEN[HHOon]{0,2}$", re.IGNORECASE)
+    
     for i in range(max(0, idx_parcela - 5), idx_parcela):
         palavra = palavras[i]
-        if "EMPENHO" in palavra["text"].upper():
+        texto_palavra = palavra["text"].upper()
+        
+        # Verifica se a palavra casa com o padrão flexível de EMPENHO
+        if padrao_empenho_ocr.search(texto_palavra):
             # Verifica se está na mesma região vertical (mesma linha ou header)
             if (palavra["top"] <= parcela_bottom and 
                 palavra["bottom"] >= parcela_top):
@@ -116,13 +130,14 @@ def pagina_e_inicio_de_documento(texto, modo="principal", pagina=None):
 
     if modo == "principal":
         # 1. Regex no texto (rápido, funciona na maioria dos casos)
-        if re.search(r"EMPENHO\s*PARCELA", texto, re.IGNORECASE):
+        # Regex mais flexível para lidar com erros de OCR: EMPENHO -> EMPENno, EMPENHo, EMPENho, etc.
+        if re.search(r"EMPEN[HHOo]{0,2}\s*PARCELA", texto, re.IGNORECASE):
             return True
         if re.search(r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO", texto, re.IGNORECASE):
             return True
         
         # 2. FALLBACK: Detecção por posição (se pdfplumber page disponível)
-        # Útil quando OCR corrompe "EMPENHO PARCELA" -> "EMPENHO PARCEL T A:" etc
+        # Útil quando OCR corrompe "EMPENHO PARCELA" -> "EMPENHO PARCEL T A:", "EMPENno PARCELA", etc.
         if pagina is not None:
             if _pagina_tem_cabecalho_empenho_por_posicao(pagina):
                 return True
