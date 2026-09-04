@@ -108,7 +108,8 @@ def buscar_campo(texto, lista_padroes, remover_zero_esquerda=False):
 
     if remover_zero_esquerda:
         valores_normalizados = [
-            str(int(v.replace("o", "0").replace("O", "0"))) for v in valores_encontrados
+            str(int(v.replace(" ", "").replace("o", "0").replace("O", "0")))
+            for v in valores_encontrados
         ]
     else:
         valores_normalizados = valores_encontrados

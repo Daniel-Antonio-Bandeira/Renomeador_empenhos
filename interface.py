@@ -22,6 +22,7 @@ from nomeacao import montar_novo_nome, obter_prefixo
 from pastas_fisicas import calcular_divisao_pastas_fisicas
 from separador_lote import agrupar_paginas_por_documento, separar_pdf_em_documentos
 from utils.arquivo import renomear_com_retry
+from anexacao_ae import processar_lote_ae, processar_uma_ae
 
 class App:
     INTERVALO_VERIFICACAO_FILA_MS = 800
@@ -129,7 +130,7 @@ class App:
     # ---------------------------------------------------------------
     def _montar_tela_inicial(self):
         self._limpar_tela()
-        self.root.geometry("500x540")
+        self.root.geometry("500x600")
 
         tk.Label(
             self.root,
@@ -183,6 +184,13 @@ class App:
             command=self.abrir_separador_lote,
         ).pack(pady=8)
 
+        tk.Button(
+            self.root,
+            text="Anexar AE aos documentos correspondentes",
+            font=("Segoe UI", 11),
+            width=34,
+            command=self.abrir_anexacao_ae,
+        ).pack(pady=8)
     # ---------------------------------------------------------------
     # MODO MANUAL
     # ---------------------------------------------------------------
@@ -944,6 +952,247 @@ class App:
             "pasta para renomeá-los normalmente.",
         )
         self._montar_tela_inicial()
+
+    # ---------------------------------------------------------------
+    # ANEXAÇÃO DE AE (Anulação de Empenho) AOS DOCUMENTOS CORRESPONDENTES
+    # ---------------------------------------------------------------
+    def abrir_anexacao_ae(self):
+        self.pasta_ae = None
+        self.pasta_docs_ae = None
+        self.pasta_saida_ae = None
+        self._montar_tela_anexacao_ae()
+
+    def _montar_tela_anexacao_ae(self):
+        self._limpar_tela()
+        self.root.geometry("560x640")
+
+        tk.Label(
+            self.root,
+            text="Anexar AE aos documentos correspondentes",
+            font=("Segoe UI", 14, "bold"),
+        ).pack(pady=(20, 5))
+
+        tk.Label(
+            self.root,
+            text=(
+                "Escolha a pasta com as AEs (Anulação de Empenho), a "
+                "pasta com os documentos principais (DOC_XXXX) já "
+                "renomeados, e uma pasta de saída NOVA. O programa lê "
+                "cada AE, procura o documento com a mesma ficha e "
+                "empenho, e salva uma cópia mesclada na pasta de saída - "
+                "os arquivos originais nunca são alterados ou apagados."
+            ),
+            font=("Segoe UI", 9),
+            fg="gray30",
+            wraplength=500,
+            justify="left",
+        ).pack(pady=(0, 15), padx=20)
+
+        # --- Pasta das AEs ---
+        pasta_ae_frame = tk.Frame(self.root)
+        pasta_ae_frame.pack(pady=5, padx=20, fill="x")
+
+        self.pasta_ae_var = tk.StringVar(value="Pasta das AEs: nenhuma selecionada")
+        tk.Label(
+            pasta_ae_frame,
+            textvariable=self.pasta_ae_var,
+            font=("Segoe UI", 9),
+            fg="darkblue",
+            wraplength=340,
+            justify="left",
+        ).pack(side="left", fill="x", expand=True)
+
+        tk.Button(
+            pasta_ae_frame,
+            text="Escolher pasta...",
+            font=("Segoe UI", 9),
+            command=self._selecionar_pasta_ae,
+        ).pack(side="right", padx=5)
+
+        teste_frame = tk.Frame(self.root)
+        teste_frame.pack(pady=(0, 5), padx=20, fill="x")
+        tk.Label(
+            teste_frame,
+            text="",
+        ).pack(side="left", fill="x", expand=True)
+        tk.Button(
+            teste_frame,
+            text="(ou testar com 1 arquivo só)",
+            font=("Segoe UI", 8),
+            command=self._selecionar_uma_ae_teste,
+        ).pack(side="right", padx=5)
+
+        # --- Pasta dos DOCs ---
+        pasta_docs_frame = tk.Frame(self.root)
+        pasta_docs_frame.pack(pady=5, padx=20, fill="x")
+
+        self.pasta_docs_ae_var = tk.StringVar(value="Pasta dos DOCs: nenhuma selecionada")
+        tk.Label(
+            pasta_docs_frame,
+            textvariable=self.pasta_docs_ae_var,
+            font=("Segoe UI", 9),
+            fg="darkblue",
+            wraplength=340,
+            justify="left",
+        ).pack(side="left", fill="x", expand=True)
+
+        tk.Button(
+            pasta_docs_frame,
+            text="Escolher pasta...",
+            font=("Segoe UI", 9),
+            command=self._selecionar_pasta_docs_ae,
+        ).pack(side="right", padx=5)
+
+        # --- Pasta de saída ---
+        pasta_saida_frame = tk.Frame(self.root)
+        pasta_saida_frame.pack(pady=5, padx=20, fill="x")
+
+        self.pasta_saida_ae_var = tk.StringVar(value="Pasta de saída: nenhuma selecionada")
+        tk.Label(
+            pasta_saida_frame,
+            textvariable=self.pasta_saida_ae_var,
+            font=("Segoe UI", 9),
+            fg="darkblue",
+            wraplength=340,
+            justify="left",
+        ).pack(side="left", fill="x", expand=True)
+
+        tk.Button(
+            pasta_saida_frame,
+            text="Escolher pasta...",
+            font=("Segoe UI", 9),
+            command=self._selecionar_pasta_saida_ae,
+        ).pack(side="right", padx=5)
+
+        tk.Button(
+            self.root,
+            text="Processar anexações",
+            font=("Segoe UI", 11),
+            bg="#2e7d32",
+            fg="white",
+            command=self._executar_anexacao_ae,
+        ).pack(pady=15)
+
+        resultado_frame = tk.Frame(self.root)
+        resultado_frame.pack(padx=20, pady=(5, 10), fill="both", expand=True)
+
+        self.resultado_ae_text = tk.Text(
+            resultado_frame, font=("Consolas", 9), state="disabled", wrap="word"
+        )
+        self.resultado_ae_text.pack(side="left", fill="both", expand=True)
+        scrollbar = tk.Scrollbar(resultado_frame, command=self.resultado_ae_text.yview)
+        scrollbar.pack(side="right", fill="y")
+        self.resultado_ae_text.config(yscrollcommand=scrollbar.set)
+
+        tk.Button(
+            self.root,
+            text="Voltar",
+            font=("Segoe UI", 11),
+            command=self._montar_tela_inicial,
+        ).pack(pady=10)
+
+    def _selecionar_pasta_ae(self):
+        pasta = filedialog.askdirectory(title="Selecione a pasta com as AEs")
+        if not pasta:
+            return
+        self.pasta_ae = pasta
+        self.pasta_ae_var.set(f"Pasta das AEs: {pasta}")
+
+    def _selecionar_uma_ae_teste(self):
+        caminho = filedialog.askopenfilename(
+            title="Selecione UMA AE para testar",
+            filetypes=[("Arquivos PDF", "*.pdf")],
+        )
+        if not caminho:
+            return
+        self.pasta_ae = caminho  # guarda o arquivo, não a pasta
+        self.pasta_ae_var.set(f"AE única (teste): {os.path.basename(caminho)}")
+
+    def _selecionar_pasta_docs_ae(self):
+        pasta = filedialog.askdirectory(title="Selecione a pasta com os documentos (DOC_XXXX)")
+        if not pasta:
+            return
+        self.pasta_docs_ae = pasta
+        self.pasta_docs_ae_var.set(f"Pasta dos DOCs: {pasta}")
+
+    def _selecionar_pasta_saida_ae(self):
+        pasta = filedialog.askdirectory(title="Selecione a pasta de saída (nova, separada)")
+        if not pasta:
+            return
+        self.pasta_saida_ae = pasta
+        self.pasta_saida_ae_var.set(f"Pasta de saída: {pasta}")
+
+    def _escrever_resultado_ae(self, texto):
+        self.resultado_ae_text.config(state="normal")
+        self.resultado_ae_text.delete("1.0", "end")
+        self.resultado_ae_text.insert("1.0", texto)
+        self.resultado_ae_text.config(state="disabled")
+
+    def _executar_anexacao_ae(self):
+        if not self.pasta_ae or not self.pasta_docs_ae or not self.pasta_saida_ae:
+            messagebox.showwarning(
+                "Faltam pastas",
+                "Selecione as três opções (AE(s), DOCs e saída) antes de processar.",
+            )
+            return
+
+        if self.pasta_saida_ae in (self.pasta_ae, self.pasta_docs_ae):
+            messagebox.showwarning(
+                "Pasta de saída inválida",
+                "A pasta de saída precisa ser diferente das pastas de AEs e DOCs, "
+                "para nunca sobrescrever os originais.",
+            )
+            return
+
+        try:
+            if os.path.isfile(self.pasta_ae):
+                # modo teste: só uma AE
+                resultados = [processar_uma_ae(self.pasta_ae, self.pasta_docs_ae, self.pasta_saida_ae)]
+            else:
+                resultados = processar_lote_ae(self.pasta_ae, self.pasta_docs_ae, self.pasta_saida_ae)
+        except Exception as e:
+            messagebox.showerror("Erro ao processar", f"Não consegui processar:\n{e}")
+            return
+
+        if not resultados:
+            self._escrever_resultado_ae("Nenhum arquivo AE_*.pdf encontrado na pasta selecionada.")
+            return
+
+        ok = [r for r in resultados if r["status"] == "ok"]
+        revisao = [r for r in resultados if r["status"] == "revisao_manual"]
+        erro = [r for r in resultados if r["status"] == "erro"]
+
+        linhas = [
+            f"Processadas {len(resultados)} AE(s): {len(ok)} anexadas, "
+            f"{len(revisao)} precisam de revisão manual, {len(erro)} com erro.",
+            "",
+        ]
+
+        if ok:
+            linhas.append("===== ANEXADAS COM SUCESSO =====")
+            for r in ok:
+                linhas.append(
+                    f"    {r['arquivo']} (ficha {r['ficha']}, empenho {r['empenho']}) "
+                    f"→ {os.path.basename(r['arquivo_gerado'])} "
+                    f"(AE original renomeada para {r['ae_marcada_como']})"
+                )
+            linhas.append("")
+
+        if revisao:
+            linhas.append("⚠ PRECISAM DE REVISÃO MANUAL:")
+            for r in revisao:
+                linhas.append(f"    {r['arquivo']} — {r['motivo']}")
+                if "candidatos" in r:
+                    for c in r["candidatos"]:
+                        linhas.append(f"        candidato: {os.path.basename(c)}")
+            linhas.append("")
+
+        if erro:
+            linhas.append("❌ ERROS:")
+            for r in erro:
+                linhas.append(f"    {r['arquivo']} — {r['motivo']}")
+
+        self._escrever_resultado_ae("\n".join(linhas))
 
     def _selecionar_pasta_calculadora(self):
         pasta = filedialog.askdirectory(title="Selecione a pasta com os PDFs escaneados")

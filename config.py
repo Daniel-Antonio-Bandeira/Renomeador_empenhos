@@ -141,13 +141,21 @@ ROTULOS_EMPENHO_TIPO = {
 # no nome do arquivo.
 PADROES_ANULACAO_EMPENHO = {
     "numero": [_PADRAO_NUMERO_EMPENHO],
+    "ficha": [
+        r"Ficha\s*:\s*(\d[\d\s]{3,8}\d)\b",
+    ],
+    "empenho": [
+        r"Empenho\s*:\s*(\d[\d\s]{3,8}\d)\s*/\s*\d{4}",
+    ],
     "tipo_original": [
         r"Tipo\s*(?:de\s*Empenho)?\s*:?\s*(Estimativo|Global|Ordin[aá]rio)",
     ],
 }
 
 ROTULOS_ANULACAO_EMPENHO = {
-    "numero": "Número do Empenho anulado",
+    "numero": "Número da própria AE",
+    "ficha": "Ficha",
+    "empenho": "Empenho anulado",
     "tipo_original": "Tipo do empenho original (informativo)",
 }
 
@@ -155,6 +163,14 @@ ROTULOS_ANULACAO_EMPENHO = {
 # vem do TÍTULO do documento, não do campo "Tipo:".
 PADROES_COMPLEMENTACAO_EMPENHO = {
     "numero": [_PADRAO_NUMERO_EMPENHO],
+    "ficha": [
+        r"Ficha\s*[:,]?\s*(\d+)",
+        r"Ficha\s+(\d+)",
+    ],
+    "empenho": [
+        r"Empenho\s*[:,]?\s*(\d+)",
+        r"Empenho\s+(\d+)",
+    ],
     "tipo_original": [
         r"Tipo\s*(?:de\s*Empenho)?\s*:?\s*(Estimativo|Global|Ordin[aá]rio)",
     ],
@@ -162,6 +178,8 @@ PADROES_COMPLEMENTACAO_EMPENHO = {
 
 ROTULOS_COMPLEMENTACAO_EMPENHO = {
     "numero": "Número do Empenho complementado",
+    "ficha": "Ficha",
+    "empenho": "Empenho",
     "tipo_original": "Tipo do empenho original (informativo)",
 }
 
@@ -209,8 +227,8 @@ TIPOS_DOCUMENTO = {
 # Padrões de TÍTULO usados para reconhecer Anulação e Complementação.
 # IMPORTANTE: ajustar aqui se o texto extraído do PDF real vier diferente
 # (ex: "NOTA DE ANULAÇÃO DE EMPENHO" em vez de só "ANULAÇÃO DE EMPENHO").
-PADRAO_TITULO_ANULACAO = r"ANULA[CÇ][AÃ]O\s*DE\s*EMPENHO"
-PADRAO_TITULO_COMPLEMENTACAO = r"COMPLEMENTA[CÇ][AÃ]O\s*DE\s*EMPENHO"
+PADRAO_TITULO_ANULACAO = r"ANULA.{0,8}DE\s*EMPENHO"
+PADRAO_TITULO_COMPLEMENTACAO = r"COMPLEMENTA.{0,8}DE\s*EMPENHO"
 
 # Campos cujo valor deve ter os zeros à esquerda removidos
 # (ex: "0000237" -> "237"), porque é assim que aparece no nome do arquivo.
