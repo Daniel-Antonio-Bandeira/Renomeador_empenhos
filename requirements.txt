@@ -1,0 +1,10 @@
+# Core dependencies
+pdfplumber>=0.10.0
+pypdf>=3.0.0
+watchdog>=3.0.0
+pytesseract>=0.3.10
+python-dotenv>=1.0.0
+
+# Standard library (included with Python)
+# abc, dataclasses, typing, pathlib, json, logging, os, re, queue, threading, time, tkinter, unicodedata
+# pathlib, shutil, sys, threading, time, tkinter, unicodedata

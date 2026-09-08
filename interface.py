@@ -24,6 +24,22 @@ from separador_lote import agrupar_paginas_por_documento, separar_pdf_em_documen
 from utils.arquivo import renomear_com_retry
 from anexacao_ae import processar_lote_ae, processar_uma_ae
 
+TIPOS_ANEXO = [
+    ("AE", "AE — Anulação de Empenho", "Use quando o lote tem só anulações de empenho."),
+    ("EE", "EE — Empenho Estimativo", "Use quando o lote tem só empenhos estimativos."),
+    ("EG", "EG — Empenho Global", "Use quando o lote tem só empenhos globais."),
+    ("EC", "EC — Complementação de Empenho", "Use quando o lote tem só complementações de empenho."),
+]
+
+ROTULOS_MODO_LOTE = {
+    "principal": "Lote Principal (Empenho / Extra Orçamentário)",
+    "AE": "Lote de AE (Anulação de Empenho)",
+    "EE": "Lote de EE (Empenho Estimativo)",
+    "EG": "Lote de EG (Empenho Global)",
+    "EC": "Lote de EC (Complementação de Empenho)",
+}
+
+
 class App:
     INTERVALO_VERIFICACAO_FILA_MS = 800
 
@@ -40,7 +56,7 @@ class App:
         self.pasta_monitorada = None
         self.processando_da_fila = False
         self.modo_auto = False
-        self.modo_lote = "principal"  # "principal" ou "anexo" - ver separador_lote.py
+        self.modo_lote = "principal"  # "principal", "AE", "EE", "EG" ou "EC" - ver separador_lote.py
         self.pendentes = []  # lista de (caminho, motivo) que precisam revisão manual
 
         self._montar_tela_inicial()
@@ -54,9 +70,10 @@ class App:
         Abre uma janelinha pra escolher o MODO de separação de lote
         antes de ligar o monitoramento (ou antes do separador manual) -
         ver a docstring de separador_lote.py pra entender a diferença
-        entre "Lote Principal" e "Lote de Anexos". Chama
-        ao_escolher(modo) com "principal" ou "anexo" assim que o
-        usuário clicar num dos dois botões.
+        entre "Lote Principal" e os tipos de anexo. Chama
+        ao_escolher(modo) com "principal", "AE", "EE", "EG" ou "EC"
+        assim que o usuário terminar de escolher (o "Lote de Anexos"
+        abre um segundo popup pra escolher o tipo exato).
         """
         janela = tk.Toplevel(self.root)
         janela.title("Tipo de lote")
@@ -91,6 +108,10 @@ class App:
             janela.destroy()
             ao_escolher(modo)
 
+        def abrir_submenu_anexo():
+            janela.destroy()
+            self._perguntar_tipo_anexo(ao_escolher)
+
         tk.Button(
             janela,
             text="Lote Principal\n(Empenho / Extra Orçamentário)",
@@ -114,16 +135,78 @@ class App:
             font=("Segoe UI", 10),
             width=32,
             height=2,
-            command=lambda: escolher("anexo"),
+            command=abrir_submenu_anexo,
         ).pack(pady=(15, 6))
 
         tk.Label(
             janela,
-            text="Use quando o lote tem SÓ anulações, complementações\nou empenhos estimativos/globais, sem empenho principal junto.",
+            text="Escolha o tipo exato na próxima tela - outros tipos que\naparecerem anexados ficam junto, não são separados.",
             font=("Segoe UI", 8),
             fg="gray30",
             justify="center",
         ).pack()
+
+    def _perguntar_tipo_anexo(self, ao_escolher):
+        """
+        Segunda etapa do popup de tipo de lote - só aparece quando o
+        usuário escolhe "Lote de Anexos" na primeira tela. Pergunta qual
+        dos 4 tipos (AE/EE/EG/EC) é o tipo ÂNCORA daquele lote - ver
+        docstring de separador_lote.py sobre modos exclusivos: qualquer
+        outro tipo que apareça anexado no meio do lote fica junto do
+        documento em vez de virar um corte novo.
+        """
+        janela = tk.Toplevel(self.root)
+        janela.title("Tipo de anexo")
+        janela.geometry("420x380")
+        janela.transient(self.root)
+
+        janela.update_idletasks()
+        largura_root = self.root.winfo_width()
+        altura_root = self.root.winfo_height()
+        x_root = self.root.winfo_x()
+        y_root = self.root.winfo_y()
+        x = x_root + (largura_root // 2) - 210
+        y = y_root + (altura_root // 2) - 190
+        janela.geometry(f"420x380+{max(x, 0)}+{max(y, 0)}")
+
+        janela.lift()
+        janela.attributes("-topmost", True)
+        janela.after(200, lambda: janela.attributes("-topmost", False))
+        janela.focus_force()
+        janela.grab_set()
+
+        tk.Label(
+            janela,
+            text="Qual tipo você vai escanear?",
+            font=("Segoe UI", 11, "bold"),
+        ).pack(pady=(20, 15), padx=15)
+
+        def escolher(modo):
+            janela.destroy()
+            ao_escolher(modo)
+
+        for sigla, titulo, explicacao in TIPOS_ANEXO:
+            tk.Button(
+                janela,
+                text=titulo,
+                font=("Segoe UI", 10),
+                width=32,
+                command=lambda m=sigla: escolher(m),
+            ).pack(pady=(8, 0))
+            tk.Label(
+                janela,
+                text=explicacao,
+                font=("Segoe UI", 8),
+                fg="gray30",
+                justify="center",
+            ).pack()
+
+        tk.Button(
+            janela,
+            text="← Voltar",
+            font=("Segoe UI", 9),
+            command=lambda: (janela.destroy(), self._perguntar_modo_lote(ao_escolher)),
+        ).pack(pady=(15, 5))
 
     # ---------------------------------------------------------------
     # TELA INICIAL
@@ -260,7 +343,7 @@ class App:
             fg="darkblue",
         ).pack(pady=(0, 5))
 
-        rotulo_modo = "Lote Principal (Empenho/Extra Orçamentário)" if self.modo_lote == "principal" else "Lote de Anexos (AE/EG/EC/EE)"
+        rotulo_modo = ROTULOS_MODO_LOTE.get(self.modo_lote, self.modo_lote)
         tk.Label(
             self.root,
             text=f"Modo: {rotulo_modo}",
@@ -330,7 +413,7 @@ class App:
             fg="darkblue",
         ).pack(pady=(0, 5))
 
-        rotulo_modo = "Lote Principal (Empenho/Extra Orçamentário)" if self.modo_lote == "principal" else "Lote de Anexos (AE/EG/EC/EE)"
+        rotulo_modo = ROTULOS_MODO_LOTE.get(self.modo_lote, self.modo_lote)
         tk.Label(
             self.root,
             text=f"Modo: {rotulo_modo}",
@@ -782,7 +865,7 @@ class App:
 
     def _montar_tela_separador_lote(self):
         self._limpar_tela()
-        self.root.geometry("520x540")
+        self.root.geometry("520x560")
 
         tk.Label(
             self.root,
@@ -824,18 +907,32 @@ class App:
             justify="left",
         ).pack(anchor="w", padx=28)
 
-        tk.Radiobutton(
+        self.rotulo_tipo_anexo_var = tk.StringVar(
+            value=(
+                f"Selecionado: {ROTULOS_MODO_LOTE[self.modo_lote_separador_var.get()]}"
+                if self.modo_lote_separador_var.get() in ("AE", "EE", "EG", "EC")
+                else "Nenhum tipo de anexo escolhido"
+            )
+        )
+
+        def escolher_tipo_anexo():
+            def ao_escolher(modo):
+                self.modo_lote_separador_var.set(modo)
+                self.rotulo_tipo_anexo_var.set(f"Selecionado: {ROTULOS_MODO_LOTE[modo]}")
+            self._perguntar_tipo_anexo(ao_escolher)
+
+        tk.Button(
             modo_frame,
-            text="Lote de Anexos (AE / EG / EC / EE avulsos)",
-            variable=self.modo_lote_separador_var,
-            value="anexo",
+            text="Lote de Anexos (AE / EE / EG / EC avulsos)...",
             font=("Segoe UI", 9),
-        ).pack(anchor="w", padx=10, pady=(8, 0))
+            command=escolher_tipo_anexo,
+        ).pack(anchor="w", padx=10, pady=(10, 0))
+
         tk.Label(
             modo_frame,
-            text="Use quando o lote tem SÓ anulações, complementações ou\nempenhos estimativos/globais, sem empenho principal junto.",
-            font=("Segoe UI", 8),
-            fg="gray30",
+            textvariable=self.rotulo_tipo_anexo_var,
+            font=("Segoe UI", 8, "italic"),
+            fg="darkblue",
             justify="left",
         ).pack(anchor="w", padx=28, pady=(0, 8))
 

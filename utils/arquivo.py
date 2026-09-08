@@ -8,7 +8,8 @@ log = logging.getLogger(__name__)
 def aguardar_arquivo_livre(caminho, max_tentativas=10, intervalo_inicial=0.2, intervalo_max=2.0):
     """
     Tenta abrir o arquivo em modo exclusivo (r+b) para confirmar que não está travado.
-    Retry com backoff exponencial.
+    Retry com backoff exponencial. Também tolera o arquivo ainda não existir
+    (ex: scanner grava em nome temporário e renomeia depois).
     """
     intervalo = intervalo_inicial
     for tentativa in range(1, max_tentativas + 1):
@@ -19,11 +20,15 @@ def aguardar_arquivo_livre(caminho, max_tentativas=10, intervalo_inicial=0.2, in
                 log.debug(f"Arquivo liberado após {tentativa} tentativas: {caminho}")
             return True
         except OSError as e:
-            if getattr(e, 'winerror', None) == 32 or e.errno in (errno.EACCES, errno.EBUSY):
+            travado = getattr(e, 'winerror', None) == 32 or e.errno in (errno.EACCES, errno.EBUSY)
+            nao_existe = e.errno == errno.ENOENT
+
+            if travado or nao_existe:
                 if tentativa == max_tentativas:
-                    log.warning(f"Timeout aguardando arquivo liberar: {caminho} ({max_tentativas} tentativas)")
+                    motivo = "não encontrado" if nao_existe else "travado"
+                    log.warning(f"Timeout aguardando arquivo ({motivo}): {caminho} ({max_tentativas} tentativas)")
                     return False
-                log.debug(f"Tentativa {tentativa}/{max_tentativas}: arquivo travado, aguardando {intervalo:.1f}s...")
+                log.debug(f"Tentativa {tentativa}/{max_tentativas}: arquivo {'ausente' if nao_existe else 'travado'}, aguardando {intervalo:.1f}s...")
                 time.sleep(intervalo)
                 intervalo = min(intervalo * 1.5, intervalo_max)
             else:

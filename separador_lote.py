@@ -60,7 +60,7 @@ log = logging.getLogger(__name__)
 from config import PADRAO_TITULO_ANULACAO, PADRAO_TITULO_COMPLEMENTACAO
 from contador_minuta import obter_proxima_minuta, registrar_minutas_usadas
 from utils.arquivo import remover_com_retry, renomear_com_retry
-from detection_engine import pagina_e_inicio_de_documento
+#from detection_engine import pagina_e_inicio_de_documento
 
 MODOS_VALIDOS = ("principal", "anexo")
 
@@ -114,50 +114,51 @@ def _pagina_tem_cabecalho_empenho_por_posicao(pagina):
     return False
 
 
+MODOS_VALIDOS = ("principal", "AE", "EC", "EE", "EG")
+
+
 def pagina_e_inicio_de_documento(texto, modo="principal", pagina=None):
     """
     Diz se o TEXTO (já extraído) de uma página bate com a "assinatura"
-    de início de documento, de acordo com o modo escolhido (ver
-    docstring do módulo pra entender a diferença entre "principal" e
-    "anexo").
-    
-    Se `pagina` (objeto pdfplumber.Page) for fornecido, usa fallback
-    baseado na POSIÇÃO das palavras para detectar cabeçalhos corrompidos
-    pelo OCR que o regex no texto não consegue pegar.
+    de início de documento, de acordo com o modo escolhido.
+
+    O modo agora é EXCLUSIVO: cada modo testa só a assinatura do seu
+    próprio tipo. Qualquer página que não bata com a assinatura do modo
+    escolhido é tratada como continuação do documento atual - é assim
+    que um EE/EG/EC anexado dentro de uma AE (ou vice-versa) fica junto
+    do documento principal daquele lote, em vez de virar um corte novo.
     """
     if modo not in MODOS_VALIDOS:
-        raise ValueError(f"modo inválido: {modo!r} (use 'principal' ou 'anexo')")
+        raise ValueError(f"modo inválido: {modo!r} (use um de {MODOS_VALIDOS})")
 
     if modo == "principal":
-        # 1. Regex no texto (rápido, funciona na maioria dos casos)
-        # Regex mais flexível para lidar com erros de OCR: EMPENHO -> EMPENno, EMPENHo, EMPENho, etc.
         if re.search(r"EMPEN[HHOo]{0,2}\s*PARCELA", texto, re.IGNORECASE):
             return True
         if re.search(r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO", texto, re.IGNORECASE):
             return True
-        
-        # 2. FALLBACK: Detecção por posição (se pdfplumber page disponível)
-        # Útil quando OCR corrompe "EMPENHO PARCELA" -> "EMPENHO PARCEL T A:", "EMPENno PARCELA", etc.
-        if pagina is not None:
-            if _pagina_tem_cabecalho_empenho_por_posicao(pagina):
-                return True
-        
+        if pagina is not None and _pagina_tem_cabecalho_empenho_por_posicao(pagina):
+            return True
         return False
 
-    # modo == "anexo"
-    if re.search(PADRAO_TITULO_ANULACAO, texto, re.IGNORECASE):
-        return True
-    if re.search(PADRAO_TITULO_COMPLEMENTACAO, texto, re.IGNORECASE):
-        return True
-    if re.search(
-        r"Tipo\s*(?:de\s*Empenho)?\s*:?\s*(?:Estimativo|Global)",
-        texto,
-        re.IGNORECASE,
-    ):
-        return True
-    return False
+    if modo == "AE":
+        return bool(re.search(PADRAO_TITULO_ANULACAO, texto, re.IGNORECASE))
 
+    if modo == "EC":
+        return bool(re.search(PADRAO_TITULO_COMPLEMENTACAO, texto, re.IGNORECASE))
 
+    if modo == "EE":
+        return bool(re.search(
+            r"Tipo\s*(?:de\s*Empenho)?\s*:?\s*Estimativo",
+            texto,
+            re.IGNORECASE,
+        ))
+
+    if modo == "EG":
+        return bool(re.search(
+            r"Tipo\s*(?:de\s*Empenho)?\s*:?\s*Global",
+            texto,
+            re.IGNORECASE,
+        ))
 def agrupar_paginas_por_documento(caminho_pdf_lote, modo="principal"):
     """
     Lê o PDF de lote página por página e agrupa em documentos, usando

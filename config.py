@@ -227,8 +227,8 @@ TIPOS_DOCUMENTO = {
 # Padrões de TÍTULO usados para reconhecer Anulação e Complementação.
 # IMPORTANTE: ajustar aqui se o texto extraído do PDF real vier diferente
 # (ex: "NOTA DE ANULAÇÃO DE EMPENHO" em vez de só "ANULAÇÃO DE EMPENHO").
-PADRAO_TITULO_ANULACAO = r"ANULA.{0,8}DE\s*EMPENHO"
-PADRAO_TITULO_COMPLEMENTACAO = r"COMPLEMENTA.{0,8}DE\s*EMPENHO"
+PADRAO_TITULO_ANULACAO = r"NOTA\s*DE\s*ANULA.{0,8}DE\s*EMPENHO"
+PADRAO_TITULO_COMPLEMENTACAO = r"NOTA\s*DE\s*COMPLEMENTA.{0,8}DE\s*EMPENHO"
 
 # Campos cujo valor deve ter os zeros à esquerda removidos
 # (ex: "0000237" -> "237"), porque é assim que aparece no nome do arquivo.
@@ -260,9 +260,10 @@ PADRAO_PREFIXO = r"^(DOC_\d+)"
 PADRAO_ARQUIVO_JA_PROCESSADO = re.compile(
     r"^(?:"
     r"DOC_\d+_\d+_\d+_\(\d+\)_\d{4}"   # empenho: DOC_0072_237_1092_(1)_2025
+    r"|.+_\d+_\d+_\(\d+\)_\d{4}"       # empenho, prefixo qualquer (fallback quando obter_prefixo() não reconheceu DOC_XXXX)
     r"|DOC_\d+_\d+_\d{4}"              # extra orçamentário: DOC_0072_458_2025
     r"|(?:EE|EG|AE|EC|EX)_?\d+"        # empenho por tipo: EE_93, EG_33, AE_29, EC_21
-    r")\.pdf$",
+    r")(?:_v\d+)?\.pdf$",
     re.IGNORECASE,
 )
 
