@@ -115,7 +115,7 @@ def extrair_ficha_empenho_arquivo(caminho_pdf: str) -> Tuple[Optional[str], Opti
     return None, None
 
 
-def extrair_ficha_empenho_do_nome(caminho_pdf: str) -> Tuple[Optional[str], Optional[str]]:
+def extrair_ficha_empenho_do_nome(caminho_pdf: str) -> Tuple[Optional[str], Optpyional[str]]:
     """Extrai ficha e empenho do nome do arquivo (padrão DOC_XXXX_FICHA_EMPENHO...)."""
     from pathlib import Path
     nome = Path(caminho_pdf).name
@@ -177,8 +177,7 @@ def anexar_pdf_ao_final(caminho_alvo: str, caminho_anexo: str, caminho_saida: st
         
         # Salva
         with open(caminho_saida, "wb") as f:
-            PdfWriter().write = writer.write  # type: ignore
-            writer.write(caminho_saida)
+            writer.write(f)
         
         return True
     except Exception as e:
@@ -197,7 +196,7 @@ def gerar_nome_saida(caminho_alvo: str, pasta_saida: str) -> str:
     nome_base = f"{base}_anexado"
     
     pasta_saida_path = Path(pasta_saida)
-    pasta_saida.mkdir(parents=True, exist_ok=True)
+    pasta_saida_path.mkdir(parents=True, exist_ok=True)
     
     contador = 1
     nome_final = f"{base}_anexado.pdf"

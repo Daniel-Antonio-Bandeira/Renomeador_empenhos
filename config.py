@@ -1,6 +1,6 @@
 """
 Configuração de extração - Renomeador de Empenhos
---------------------------------------------------------------
+-------------------------------------------------------------
 Fonte central de padrões regex, rótulos de tela e constantes usadas
 pelos outros módulos (extracao.py, nomeacao.py, pastas_fisicas.py).
 
@@ -30,6 +30,8 @@ vir do TÍTULO do documento (ex: "ANULAÇÃO DE EMPENHO" /
 "COMPLEMENTAÇÃO DE EMPENHO"), verificado ANTES de olhar o campo "Tipo:".
 Só depois de descartar Anulação e Complementação é que o programa olha
 o campo "Tipo:" pra decidir entre Estimativo (EE) e Global (EG).
+Só depois de descartar Anulação e Complementação é que o programa olha
+o campo "Tipo:" pra decidir entre Estimativo (EE) e Global (EG).
 
 IMPORTANTE - PARTE QUE PRECISA SER AJUSTADA COM O DOCUMENTO REAL:
 Os "padrões de busca" (regex) abaixo foram ajustados com documentos reais
@@ -40,7 +42,23 @@ com um PDF real assim que possível e ajuste PADRAO_TITULO_ANULACAO /
 PADRAO_TITULO_COMPLEMENTACAO se o texto extraído vier diferente.
 """
 
+import os
 import re
+from datetime import datetime
+
+# Carrega variáveis de um arquivo .env na pasta do projeto, se existir (ver
+# .env.example) - assim TESSERACT_CMD, DATA_INICIO_SISTEMA e
+# DATA_FIM_SISTEMA (mais abaixo) podem ser configurados editando um
+# arquivo .env, sem precisar mexer em variável de ambiente do sistema.
+# python-dotenv é OPCIONAL: se não estiver instalado, ou se não existir
+# nenhum arquivo .env, o programa continua funcionando normalmente com os
+# valores padrão hardcoded abaixo - só não lê o .env.
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv()
+except ImportError:
+    pass
 
 # =========================================================================
 # CONFIGURAÇÃO DE EXTRAÇÃO
@@ -84,10 +102,10 @@ PADROES_EMPENHO = {
 # número da nota é confiável em casos de "resto a pagar".
 PADROES_EXTRA_ORCAMENTARIO = {
     "numero": [
-        r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO\s*N[ºo°']*\s*(\d{4,7})/\d{4}",
+        r"NOTA\s*D[EÊÉ]\s*ORDEM\s*D[EÊÉ]\s*PAGAMENTO\s*N[ºo°]*\s*(\d{4,7})/\d{4}",
     ],
     "ano": [
-        r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO\s*N[ºo°']*\s*\d{4,7}/(\d{4})",
+        r"NOTA\s*D[EÊÉ]\s*ORDEM\s*D[EÊÉ]\s*PAGAMENTO\s*N[ºo°']*\s*\d{4,7}/(\d{4})",
     ],
 }
 
@@ -142,9 +160,12 @@ ROTULOS_EMPENHO_TIPO = {
 PADROES_ANULACAO_EMPENHO = {
     "numero": [_PADRAO_NUMERO_EMPENHO],
     "ficha": [
-        r"Ficha\s*:\s*(\d[\d\s]{3,8}\d)\b",
+        r"Ficha\s*[:,]?\s*(\d+)",
+        r"Ficha\s+(\d+)",
     ],
     "empenho": [
+        r"Empenho\s*[:,]?\s*(\d+)",
+        r"Empenho\s+(\d+)",
         r"Empenho\s*:\s*(\d[\d\s]{3,8}\d)\s*/\s*\d{4}",
     ],
     "tipo_original": [
@@ -227,8 +248,8 @@ TIPOS_DOCUMENTO = {
 # Padrões de TÍTULO usados para reconhecer Anulação e Complementação.
 # IMPORTANTE: ajustar aqui se o texto extraído do PDF real vier diferente
 # (ex: "NOTA DE ANULAÇÃO DE EMPENHO" em vez de só "ANULAÇÃO DE EMPENHO").
-PADRAO_TITULO_ANULACAO = r"NOTA\s*DE\s*ANULA.{0,8}DE\s*EMPENHO"
-PADRAO_TITULO_COMPLEMENTACAO = r"NOTA\s*DE\s*COMPLEMENTA.{0,8}DE\s*EMPENHO"
+PADRAO_TITULO_ANULACAO = r"ANULA[CÇ][AÃ]O\s*DE\s*EMPENHO"
+PADRAO_TITULO_COMPLEMENTACAO = r"COMPLEMENTA[CÇ][AÃ]O\s*DE\s*EMPENHO"
 
 # Campos cujo valor deve ter os zeros à esquerda removidos
 # (ex: "0000237" -> "237"), porque é assim que aparece no nome do arquivo.
@@ -240,10 +261,10 @@ PADRAO_PREFIXO = r"^(DOC_\d+)"
 
 # Nomes finais que o PRÓPRIO programa gera (depois de processar). Em vez
 # de tentar adivinhar todo formato que um scanner pode usar pra nomear um
-# arquivo novo (DOC_0001, data/hora, etc.), o programa faz o caminho
-# inverso: reconhece o que ELE MESMO já produziu, e trata tudo o mais
-# como "ainda não processado". Isso funciona não importa como o scanner
-# nomeia o arquivo original.
+# arquivo novo (DOC_0001, data/hora, aleatório, etc.), o programa faz o
+# caminho inverso: reconhece o que ELE MESMO já produziu, e trata tudo o
+# mais como "ainda não processado". Isso funciona não importa como o
+# scanner nomeia o arquivo original.
 #
 # ATENÇÃO - por que cada padrão é ESPECÍFICO (não é só "DOC_\d+_..."):
 # Quando vários empenhos por tipo (EE/EG/AE/EC) são escaneados de uma vez
@@ -260,10 +281,9 @@ PADRAO_PREFIXO = r"^(DOC_\d+)"
 PADRAO_ARQUIVO_JA_PROCESSADO = re.compile(
     r"^(?:"
     r"DOC_\d+_\d+_\d+_\(\d+\)_\d{4}"   # empenho: DOC_0072_237_1092_(1)_2025
-    r"|.+_\d+_\d+_\(\d+\)_\d{4}"       # empenho, prefixo qualquer (fallback quando obter_prefixo() não reconheceu DOC_XXXX)
     r"|DOC_\d+_\d+_\d{4}"              # extra orçamentário: DOC_0072_458_2025
     r"|(?:EE|EG|AE|EC|EX)_?\d+"        # empenho por tipo: EE_93, EG_33, AE_29, EC_21
-    r")(?:_v\d+)?\.pdf$",
+    r")\.pdf$",
     re.IGNORECASE,
 )
 
@@ -273,3 +293,20 @@ PADRAO_ARQUIVO_JA_PROCESSADO = re.compile(
 # PDFs escaneados em lote (mais sujeitos a essa camada de OCR malfeita da
 # impressora).
 TIPOS_COM_FALLBACK_OCR_NUMERO = {"empenho_tipo", "anulacao_empenho", "complementacao_empenho", "extra_orcamentario"}
+
+# Data de início e fim do sistema (marco temporal, usado em relatórios).
+# Configuráveis via .env (formato AAAA-MM-DD) - ver .env.example. Se a
+# variável não estiver definida, ou vier num formato inválido, cai no
+# valor padrão hardcoded abaixo.
+def _data_de_env(nome_variavel, padrao):
+    valor = os.environ.get(nome_variavel)
+    if not valor:
+        return padrao
+    try:
+        return datetime.strptime(valor.strip(), "%Y-%m-%d")
+    except ValueError:
+        return padrao
+
+
+DATA_INICIO_SISTEMA = _data_de_env("DATA_INICIO_SISTEMA", datetime(2025, 7, 3))
+DATA_FIM_SISTEMA = _data_de_env("DATA_FIM_SISTEMA", datetime(2025, 12, 31))

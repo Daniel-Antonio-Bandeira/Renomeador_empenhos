@@ -81,7 +81,7 @@ class RegexDetector:
             return True, 0.8, {"matched_pattern": "empenho_parcela_enpenho"}
         
         # NOTA DE ORDEM DE PAGAMENTO
-        if re.search(r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO", text, re.IGNORECASE):
+        if re.search(r"NOTA\s*D[EÊÉ]\s*ORDEM\s*D[EÊÉ]\s*PAGAMENTO", text, re.IGNORECASE):
             return True, 0.95, {"matched_pattern": "nota_ordem_pagamento"}
         
         return False, 0.0, {"reason": "no_pattern_matched"}
@@ -176,7 +176,7 @@ class DetectionEngine:
         # Padrões padrão para o RegexDetector
         default_patterns = {
             "empenho_parcela": r"EMPENHO\s*PARCELA",
-            "nota_ordem_pagamento": r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO",
+            "nota_ordem_pagamento": r"NOTA\s*D[EÊÉ]\s*ORDEM\s*D[EÊÉ]\s*PAGAMENTO",
         }
         regex_patterns = regex_patterns or {}
         
@@ -189,7 +189,7 @@ class DetectionEngine:
         self.detectors = {
             "RegexDetector": RegexDetector(patterns={
                 "empenho_parcela": r"EMPENHO\s*PARCELA",
-                "nota_ordem_pagamento": r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO",
+                "nota_ordem_pagamento": r"NOTA\s*D[EÊÉ]\s*ORDEM\s*D[EÊÉ]\s*PAGAMENTO",
             }),
             "PosicaoDetector": PosicaoDetector(),
             "LayoutDetector": LayoutDetector()
@@ -253,7 +253,7 @@ def _create_default_engine():
     engine.detectors["RegexDetector"] = RegexDetector(
         patterns={
             "empenho_parcela": r"EMPENHO\s*PARCELA",
-            "nota_ordem_pagamento": r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO",
+            "nota_ordem_pagamento": r"NOTA\s*D[EÊÉ]\s*ORDEM\s*D[EÊÉ]\s*PAGAMENTO",
         }
     )
     return engine
@@ -276,7 +276,7 @@ def _init_default_engine():
     DEFAULT_ENGINE.detectors["RegexDetector"] = RegexDetector(
         patterns={
             "empenho_parcela": r"EMPENHO\s*PARCELA",
-            "nota_ordem_pagamento": r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO",
+            "nota_ordem_pagamento": r"NOTA\s*D[EÊÉ]\s*ORDEM\s*D[EÊÉ]\s*PAGAMENTO",
         }
     )
 
@@ -305,11 +305,11 @@ def pagina_e_inicio_de_documento(texto: str, modo: str = "principal", pagina=Non
         return False
     
     # Modo principal: usa engine completo
-    if not isinstance(page, pdfplumber.page.Page):
+    if not isinstance(pagina, pdfplumber.page.Page):
         # Fallback para modo legacy se page não for objeto pdfplumber
         if re.search(r"EMPENHO\s*PARCELA", texto, re.IGNORECASE):
             return True
-        if re.search(r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO", texto, re.IGNORECASE):
+        if re.search(r"NOTA\s*D[EÊÉ]\s*ORDEM\s*D[EÊÉ]\s*PAGAMENTO", texto, re.IGNORECASE):
             return True
         return False
     

@@ -21,17 +21,21 @@ import sys
 import pdfplumber
 
 from config import PADRAO_TITULO_ANULACAO, PADRAO_TITULO_COMPLEMENTACAO
-from separador_lote import pagina_e_inicio_de_documento
+from separador_lote import MODOS_VALIDOS, pagina_e_inicio_de_documento
 
 if len(sys.argv) < 2:
     print('Uso: python diagnostico_separador.py "caminho\\do\\pdf.pdf" [modo] [pagina]')
-    print('modo = "principal" (padrão) ou "anexo"')
+    print(f'modo = "principal" (padrão) ou um de {MODOS_VALIDOS[1:]}')
     print('pagina = número da página (1-based) pra ver o texto INTEIRO dela')
     sys.exit(1)
 
 caminho_pdf = sys.argv[1]
 modo = sys.argv[2] if len(sys.argv) > 2 else "principal"
 pagina_especifica = int(sys.argv[3]) if len(sys.argv) > 3 else None
+
+if modo not in MODOS_VALIDOS:
+    print(f'Modo inválido: {modo!r}. Use um de {MODOS_VALIDOS}.')
+    sys.exit(1)
 
 print(f"Analisando: {caminho_pdf}")
 print(f"Modo: {modo}")
@@ -75,6 +79,7 @@ print("\n" + "=" * 70)
 print("Dica: se uma página que deveria ser início de documento aparece")
 print('como "(continuação)" e o texto acima dela NÃO contém literalmente')
 print('"EMPENHO PARCELA" ou "NOTA DE ORDEM DE PAGAMENTO" (modo principal),')
-print("ou o título de anulação/complementação/campo Tipo (modo anexo),")
-print("esse é o motivo - o regex não bateu com o texto extraído daquela")
-print("página específica.")
+print("ou a assinatura específica do modo escolhido (título de")
+print("anulação/complementação para AE/EC, campo Tipo: Estimativo/Global")
+print("para EE/EG), esse é o motivo - o regex não bateu com o texto")
+print("extraído daquela página específica.")

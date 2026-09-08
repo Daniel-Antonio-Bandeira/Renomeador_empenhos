@@ -134,7 +134,7 @@ def pagina_e_inicio_de_documento(texto, modo="principal", pagina=None):
     if modo == "principal":
         if re.search(r"EMPEN[HHOo]{0,2}\s*PARCELA", texto, re.IGNORECASE):
             return True
-        if re.search(r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO", texto, re.IGNORECASE):
+        if re.search(r"NOTA\s*D[EÊÉ]\s*ORDEM\s*D[EÊÉ]\s*PAGAMENTO", texto, re.IGNORECASE):
             return True
         if pagina is not None and _pagina_tem_cabecalho_empenho_por_posicao(pagina):
             return True

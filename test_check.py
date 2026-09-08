@@ -1,11 +1,32 @@
-import sys
-sys.path.insert(0, r'W:\Desktop\Renomeador_empenhos')
+"""
+Teste rápido do separador de lote (separador_lote.py)
+--------------------------------------------------------------
+Roda LOCALMENTE, na pasta do projeto, e mostra - página por página de um
+PDF de lote - se cada página foi reconhecida como INÍCIO de documento
+novo ou continuação (modo "principal").
 
-from separador_lote import pagina_e_inicio_de_documento
+COMO USAR:
+    python test_check.py "caminho\\do\\lote.pdf"
+
+Pra outros modos (AE/EC/EE/EG) ou pra ver o texto completo de uma
+página específica, use diagnostico_separador.py em vez deste - ele
+cobre os mesmos casos de forma mais completa.
+"""
+
+import sys
+
 import pdfplumber
 
-with pdfplumber.open(r'w:/desktop/DOC_0097_157_1526_(1)_2026.pdf') as pdf:
-    for i, p in enumerate(pdf.pages):
-        t = p.extract_text() or ''
-        r = pagina_e_inicio_de_documento(t, 'principal', p)
-        print(f'Página {i+1}: {"INICIO" if r else "continuação"}')
+from separador_lote import pagina_e_inicio_de_documento
+
+if len(sys.argv) < 2:
+    print('Uso: python test_check.py "caminho\\do\\lote.pdf"')
+    sys.exit(1)
+
+caminho_pdf = sys.argv[1]
+
+with pdfplumber.open(caminho_pdf) as pdf:
+    for i, pagina in enumerate(pdf.pages):
+        texto = pagina.extract_text() or ""
+        eh_inicio = pagina_e_inicio_de_documento(texto, modo="principal", pagina=pagina)
+        print(f"Página {i + 1}: {'INÍCIO' if eh_inicio else 'continuação'}")

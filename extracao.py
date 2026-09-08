@@ -41,7 +41,11 @@ try:
     #
     # Se a variável não estiver definida, cai no padrão "tesseract" (funciona
     # se o Tesseract já estiver no PATH do sistema).
-    pytesseract.pytesseract.tesseract_cmd = r"C:\Users\Prefeitura\AppData\Local\Tesseract-OCR\tesseract.exe"
+    caminho_configurado = _os.environ.get("TESSERACT_CMD")
+    if caminho_configurado:
+        pytesseract.pytesseract.tesseract_cmd = caminho_configurado
+    else:
+        pytesseract.pytesseract.tesseract_cmd = r"C:\Users\Prefeitura\AppData\Local\Tesseract-OCR\tesseract.exe"
 
     OCR_DISPONIVEL = True
 except ImportError:
@@ -68,7 +72,7 @@ def detectar_tipo_documento(texto):
     """
     if re.search(r"EMPENHO\s*PARCELA", texto, re.IGNORECASE):
         return "empenho"
-    if re.search(r"NOTA\s*DE\s*ORDEM\s*DE\s*PAGAMENTO", texto, re.IGNORECASE):
+    if re.search(r"NOTA\s*D[EÊÉ]\s*ORDEM\s*D[EÊÉ]\s*PAGAMENTO", texto, re.IGNORECASE):
         return "extra_orcamentario"
     if re.search(PADRAO_TITULO_ANULACAO, texto, re.IGNORECASE):
         return "anulacao_empenho"
@@ -275,11 +279,22 @@ def extrair_dados(caminho_pdf):
         # TIPOS_COM_FALLBACK_OCR_NUMERO em config.py). Isso cobre
         # exatamente o caso dos PDFs escaneados em lote com OCR malfeito
         # da impressora.
+        #
+        # O OCR lê "numero/ano" de uma vez só (ex: "0004039/2026") - além
+        # do número, também aproveita o ANO lido ali, se esse campo existir
+        # pra esse tipo de documento (só "extra_orcamentario" tem campo
+        # "ano" entre os tipos com esse fallback) e também tiver vindo
+        # vazio do regex normal. Antes disso não acontecia: o ano lido
+        # pelo OCR era descartado, e o documento continuava caindo na
+        # revisão manual só por falta do ano - mesmo o OCR tendo lido
+        # tudo certo.
         if tipo in TIPOS_COM_FALLBACK_OCR_NUMERO and not resultado.get("numero"):
             numero_ano_ocr = _tentar_ocr_numero_do_titulo(pagina)
             if numero_ano_ocr:
-                numero_str, _ano_str = numero_ano_ocr.split("/")
+                numero_str, ano_str = numero_ano_ocr.split("/")
                 resultado["numero"] = str(int(numero_str))
+                if "ano" in resultado and not resultado["ano"]:
+                    resultado["ano"] = ano_str
 
         # Fallback de posição pra "parcela": só entra em ação pro tipo
         # "empenho" normal (Empenho Parcela), quando o regex normal não

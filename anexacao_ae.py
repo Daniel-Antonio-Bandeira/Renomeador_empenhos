@@ -94,6 +94,8 @@ def processar_uma_ae(caminho_ae, pasta_docs, pasta_saida):
         return {"arquivo": nome_ae, "status": "erro", "motivo": f"tipo detectado não é AE (veio '{tipo}')"}
 
     ficha, empenho = dados.get("ficha"), dados.get("empenho")
+    if empenho:
+        empenho = re.sub(r"\D", "", empenho)  # Remove espaços e não-dígitos do empenho (ex: "9 1 7" -> "917")
     if not ficha or not empenho:
         return {"arquivo": nome_ae, "status": "revisao_manual", "motivo": "ficha/empenho não encontrados no texto da AE"}
 

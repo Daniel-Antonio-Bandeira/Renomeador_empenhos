@@ -1,4 +1,5 @@
 """
+
 Contador de minuta - Renomeador de Empenhos
 --------------------------------------------------------------
 Mantém a sequência de "minuta" (o número DOC_XXXX) usada pelo separador
