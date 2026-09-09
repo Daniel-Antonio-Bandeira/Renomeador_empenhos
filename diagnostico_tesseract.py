@@ -37,41 +37,48 @@ except ImportError as e:
     sys.exit(1)
 
 # -------------------------------------------------------------------
-# PASSO 2: o caminho configurado pro tesseract.exe existe no disco?
+# PASSO 2: o caminho configurado pro tesseract.exe existe / é encontrável?
 # -------------------------------------------------------------------
 print("\n[2/4] Checando o caminho configurado do tesseract.exe...")
 
+import shutil
+
 caminho_env = os.environ.get("TESSERACT_CMD")
-caminho_hardcoded = r"C:\Users\Prefeitura\AppData\Local\Tesseract-OCR\tesseract.exe"
 
 if caminho_env:
     caminho_usado = caminho_env
     print(f"      Variável de ambiente TESSERACT_CMD está definida: {caminho_env}")
+    pytesseract.pytesseract.tesseract_cmd = caminho_usado
+    encontrado = os.path.isfile(caminho_usado)
 else:
-    caminho_usado = caminho_hardcoded
-    print(f"      TESSERACT_CMD não definida - usando o caminho fixo do")
-    print(f"      extracao.py: {caminho_hardcoded}")
+    # Sem TESSERACT_CMD definida, o pytesseract (e este diagnóstico) só
+    # tem como achar o Tesseract se ele estiver no PATH do sistema - não
+    # há mais um caminho fixo de fallback aqui (um caminho assim só vale
+    # pra UMA máquina específica e não deveria ficar hardcoded/versionado
+    # no código, já que revela usuário e estrutura de pastas de quem
+    # instalou originalmente).
+    caminho_usado = shutil.which("tesseract")
+    if caminho_usado:
+        print(f"      TESSERACT_CMD não definida - encontrado no PATH: {caminho_usado}")
+        pytesseract.pytesseract.tesseract_cmd = caminho_usado
+        encontrado = True
+    else:
+        print("      TESSERACT_CMD não definida e 'tesseract' não foi encontrado no PATH.")
+        encontrado = False
 
-pytesseract.pytesseract.tesseract_cmd = caminho_usado
-
-if os.path.isfile(caminho_usado):
-    print(f"      OK - o arquivo existe nesse caminho.")
+if encontrado:
+    print(f"      OK - o executável foi encontrado.")
 else:
-    print(f"      FALHOU - NÃO existe arquivo em: {caminho_usado}")
-    print("\n      Isso sozinho já explica o problema: o programa está")
-    print("      configurado pra procurar o Tesseract nesse caminho, mas")
-    print("      não tem nada lá. Possíveis causas:")
+    print(f"      FALHOU - não encontrei o tesseract.exe.")
+    print("\n      Possíveis causas:")
     print("      - O Tesseract não foi instalado nesse computador ainda")
-    print("      - Foi instalado em outro caminho (ex: outra versão do")
-    print("        Windows, outro usuário, ou instalação 'para todos os")
-    print("        usuários' que vai pra Program Files em vez de AppData)")
+    print("      - Foi instalado, mas não está no PATH do sistema")
     print("      - Foi desinstalado depois")
     print("\n      Solução: baixe/instale o Tesseract-OCR (ex: instalador")
     print("      da UB-Mannheim: https://github.com/UB-Mannheim/tesseract/wiki)")
-    print("      e confirme o caminho real do tesseract.exe depois de")
-    print("      instalado. Se o caminho real for diferente do hardcoded")
-    print("      em extracao.py, ajuste lá ou defina a variável de ambiente")
-    print("      TESSERACT_CMD com o caminho correto.")
+    print("      e defina a variável de ambiente TESSERACT_CMD com o caminho")
+    print("      completo do tesseract.exe dessa máquina (ou um arquivo .env,")
+    print("      veja .env.example), ou adicione a pasta dele ao PATH.")
     sys.exit(1)
 
 # -------------------------------------------------------------------

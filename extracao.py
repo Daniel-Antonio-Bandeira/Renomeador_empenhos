@@ -44,8 +44,12 @@ try:
     caminho_configurado = _os.environ.get("TESSERACT_CMD")
     if caminho_configurado:
         pytesseract.pytesseract.tesseract_cmd = caminho_configurado
-    else:
-        pytesseract.pytesseract.tesseract_cmd = r"C:\Users\Prefeitura\AppData\Local\Tesseract-OCR\tesseract.exe"
+    # Se TESSERACT_CMD não estiver definida, não mexe em tesseract_cmd -
+    # o pytesseract já tenta achar "tesseract" sozinho no PATH do sistema.
+    # (Antes havia aqui um caminho fixo de uma instalação específica -
+    # removido porque expunha usuário/estrutura de pastas da máquina de
+    # instalação; cada máquina deve configurar TESSERACT_CMD via .env se
+    # o Tesseract não estiver no PATH.)
 
     OCR_DISPONIVEL = True
 except ImportError:
