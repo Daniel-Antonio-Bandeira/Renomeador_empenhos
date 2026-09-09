@@ -132,6 +132,11 @@ def pagina_e_inicio_de_documento(texto, modo="principal", pagina=None):
     if modo == "principal":
         if re.search(r"EMPEN[HHOo]{0,2}\s*PARCELA", texto, re.IGNORECASE):
             return True
+        # Fallback p/ OCR que corrompe o "M" de EMPENHO (ex: "ENIPENHOPARCELA",
+        # "EIVIPENHOPARCELA"). O "PEN" quase nunca é corrompido, então ancora
+        # nele + PARCELA próxima, sem exigir o prefixo EMPEN inteiro.
+        if re.search(r"PEN[A-ZÇÃÕÁÉÍÓÚÀÊÔ0-9]{0,4}\s*PARCELA", texto, re.IGNORECASE):
+            return True
         if re.search(r"NOTA\s*D[EÊÉ]\s*ORDEM\s*D[EÊÉ]\s*PAGAMENTO", texto, re.IGNORECASE):
             return True
         if pagina is not None and _pagina_tem_cabecalho_empenho_por_posicao(pagina):
