@@ -2,6 +2,18 @@
 Motor de Detecção Multi-Sinal para Separação de Lote
 -----------------------------------------------------
 Arquitetura: Júri de especialistas com votação ponderada
+
+ATENÇÃO - MÓDULO EXPERIMENTAL, DESCONECTADO DO FLUXO ATUAL:
+O import deste módulo está comentado em separador_lote.py - a detecção
+usada em produção hoje é a de separador_lote.py (pagina_e_inicio_de_documento
+com modos exclusivos "principal"/"AE"/"EC"/"EE"/"EG"), não esta aqui.
+
+A função pagina_e_inicio_de_documento() deste arquivo ainda usa um modo
+"anexo" genérico (versão antiga da API, anterior à separação em modos
+exclusivos) - NÃO reflete o comportamento atual do programa. Se um dia
+for reativar este motor multi-sinal, atualize essa função pros modos
+exclusivos atuais antes de religar o import em separador_lote.py.
+Use test_engine.py só se estiver trabalhando especificamente nisso.
 """
 
 import re
@@ -313,7 +325,7 @@ def pagina_e_inicio_de_documento(texto: str, modo: str = "principal", pagina=Non
             return True
         return False
     
-    is_start, confidence, evidence = DEFAULT_ENGINE.detect(page, texto or "")
+    is_start, confidence, evidence = DEFAULT_ENGINE.detect(pagina, texto or "")
     return is_start
 
 

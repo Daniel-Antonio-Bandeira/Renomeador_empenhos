@@ -129,7 +129,6 @@ celerybeat.pid
 
 # Environments
 .env
-.env.example
 .venv
 env/
 venv/
@@ -180,3 +179,18 @@ cython_debug/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
+
+# ---------------------------------------------------------------
+# Específico do Renomeador de Empenhos
+# ---------------------------------------------------------------
+
+# Arquivo de controle interno do contador de minuta (contador_minuta.py) -
+# não é um documento, é só um marcador de estado local, não deve ir pro repo.
+.minuta_contador.json
+
+# Documentos reais (empenhos, notas de pagamento) contêm dados pessoais
+# protegidos por LGPD (CPF, nome, assinatura, valores) - NUNCA devem ir
+# pro repositório. Use essa pasta pra guardar PDFs de teste locais.
+/testes_locais/
+/dados_teste/
+*.pdf

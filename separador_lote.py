@@ -62,8 +62,6 @@ from contador_minuta import obter_proxima_minuta, registrar_minutas_usadas
 from utils.arquivo import remover_com_retry, renomear_com_retry
 #from detection_engine import pagina_e_inicio_de_documento
 
-MODOS_VALIDOS = ("principal", "anexo")
-
 
 def _pagina_tem_cabecalho_empenho_por_posicao(pagina):
     """
