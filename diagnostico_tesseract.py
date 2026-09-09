@@ -17,6 +17,20 @@ está lendo corretamente (não só "rodando sem erro").
 import os
 import sys
 
+# Este script roda sozinho (não importa config.py), então precisa
+# carregar o .env por conta própria - senão TESSERACT_CMD nunca chega
+# no os.environ, mesmo com o arquivo .env existindo e certinho.
+# python-dotenv é opcional (mesmo critério do config.py): se não
+# estiver instalado, ou não existir .env, segue sem ele - quem quiser
+# usar TESSERACT_CMD nesse caso ainda pode defini-la manualmente no
+# terminal antes de rodar o script.
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv()
+except ImportError:
+    pass
+
 print("=" * 70)
 print("DIAGNÓSTICO DO TESSERACT OCR")
 print("=" * 70)
