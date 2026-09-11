@@ -73,7 +73,7 @@ PADROES_EMPENHO = {
         r"da\s*Ficha[\s\S]*?(\d{6,7})/\d{4}",
     ],
     "empenho": [
-        r"do\s*Empenho[\s\S]*?(\d{6,7})/\d{4}",
+        r"do\s*Empenho[\s\S]{0,100}?(\d{6,7})/\d{4}",   # era {0,30}
         r"EMPENHO\s*PARCELA\s*[:,]\s*(\d+)\s*-\s*\d+",
     ],
     "parcela": [

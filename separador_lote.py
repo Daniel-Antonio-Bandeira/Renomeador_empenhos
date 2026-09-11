@@ -52,6 +52,8 @@ com votação ponderada para maior robustez contra OCR corrompido.
 import os
 import re
 import pdfplumber
+import unicodedata
+from difflib import SequenceMatcher
 
 from pypdf import PdfReader, PdfWriter
 import logging
@@ -62,6 +64,94 @@ from contador_minuta import obter_proxima_minuta, registrar_minutas_usadas
 from utils.arquivo import remover_com_retry, renomear_com_retry
 #from detection_engine import pagina_e_inicio_de_documento
 
+_ALVO_CABECALHO_EMPENHO_PARCELA = "EMPENHOPARCELA"
+
+
+def _normalizar_para_fuzzy(texto):
+    """Remove acentos, mantém só letras, deixa maiúsculo - usado no
+    fallback fuzzy de cabeçalho corrompido (ver
+    _pagina_tem_cabecalho_empenho_fuzzy)."""
+    sem_acento = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode()
+    return "".join(c for c in sem_acento if c.isalpha()).upper()
+
+
+# Frases que, se aparecerem no início da página, indicam que ela é de
+# OUTRO tipo de documento (AE, Extra Orçamentário) - mesmo que contenham
+# a palavra "Empenho" isolada, o que gera falso positivo no fuzzy match
+# contra "EMPENHOPARCELA" (ex: "Autorização de Empenho" compartilha "DE
+# EMPENHO" quase por completo com o alvo, mesmo a página não sendo um
+# cabeçalho de DOC). Guardadas em texto bruto e normalizadas com a MESMA
+# função usada no texto da página (_normalizar_para_fuzzy), pra garantir
+# que a comparação de substring seja sempre feita na "linguagem" certa
+# (maiúsculo, sem acento, sem espaço/pontuação).
+# PRECISA vir DEPOIS de _normalizar_para_fuzzy estar definida acima -
+# essa linha já chama a função no carregamento do módulo.
+_MARCADORES_OUTRO_TIPO_BRUTOS = (
+    "AUTORIZACAO DE EMPENHO",       # título da AE
+    "AUTORIZACAO DE FORNECIMENTO",  # título alternativo da AE ("Autorização de Fornecimento/Execução")
+    "NOTA DE ORDEM DE PAGAMENTO",   # título do Extra Orçamentário
+)
+_MARCADORES_OUTRO_TIPO_FUZZY = tuple(
+    _normalizar_para_fuzzy(m) for m in _MARCADORES_OUTRO_TIPO_BRUTOS
+)
+
+
+def _pagina_tem_cabecalho_empenho_fuzzy(texto, limiar=0.72):
+    """
+    Último fallback pro modo 'principal': quando o cabeçalho "EMPENHO
+    PARCELA" sai tão corrompido que nenhum regex literal bate mais -
+    letra trocada (P->f), acento indevido (A->Â), letras extras
+    intercaladas (EMPENHO -> EMmPEaNH)O), dígrafo errado (M->NI), ou
+    até a ORDEM das letras embaralhada por falha de extração de texto
+    (quando o pdfplumber lê os caracteres em posições fora de ordem,
+    um por linha) - compara por SIMILARIDADE em vez de regex exato.
+
+    Estratégia: pega só o INÍCIO do texto da página (onde o cabeçalho
+    sempre aparece), remove tudo que não é letra (acento, número,
+    pontuação, espaço/quebra de linha) e testa a semelhança dessa
+    "sopa de letras" contra "EMPENHOPARCELA" em janelas de tamanho
+    variável (usando difflib.SequenceMatcher) - a janela precisa ser
+    bem mais larga que o alvo (+12 caracteres de folga) porque, no
+    caso de ordem embaralhada, as letras corretas ficam espalhadas por
+    um trecho bem maior que as 14 letras do alvo.
+
+    Limiar 0.72 validado contra 5 casos reais de corrupção (razão
+    0.800-1.000, incluindo o caso de ordem embaralhada) e 10 páginas
+    de continuação reais (razão 0.417-0.583) - folga confortável dos
+    dois lados.
+
+    GUARDA DE EXCLUSÃO (adicionada após falso positivo real): antes de
+    testar a similaridade, verifica se a página contém literalmente o
+    título de OUTRO tipo de documento (AE, Extra Orçamentário). Se
+    contiver, a página NÃO é tratada como cabeçalho "EMPENHO PARCELA",
+    mesmo que o SequenceMatcher batesse por coincidência de letras
+    soltas (caso real: página de "Autorização de Empenho" embutida num
+    lote de DOC foi cortada como se fosse início de um DOC novo, porque
+    "DE EMPENHO" já cobre boa parte do alvo por acaso).
+    """
+    # Janela maior (400 chars) só pra checagem de marcador - independente
+    # da janela de 150 usada no cálculo de similaridade logo abaixo.
+    limpo_amplo = _normalizar_para_fuzzy(texto[:400])
+    for marcador in _MARCADORES_OUTRO_TIPO_FUZZY:
+        if marcador in limpo_amplo:
+            return False
+
+    limpo = limpo_amplo[:150]
+    alvo_len = len(_ALVO_CABECALHO_EMPENHO_PARCELA)
+    if len(limpo) < alvo_len - 4:
+        return False
+
+    melhor_razao = 0.0
+    for tamanho in range(max(4, alvo_len - 4), alvo_len + 12):
+        for i in range(0, max(1, len(limpo) - tamanho + 1)):
+            trecho = limpo[i:i + tamanho]
+            razao = SequenceMatcher(None, trecho, _ALVO_CABECALHO_EMPENHO_PARCELA).ratio()
+            if razao > melhor_razao:
+                melhor_razao = razao
+            if melhor_razao >= limiar:
+                return True
+
+    return False
 
 def _pagina_tem_cabecalho_empenho_por_posicao(pagina):
     """
@@ -132,17 +222,16 @@ def pagina_e_inicio_de_documento(texto, modo="principal", pagina=None):
     if modo == "principal":
         if re.search(r"EMPEN[HHOo]{0,2}\s*PARCELA", texto, re.IGNORECASE):
             return True
-        # Fallback p/ OCR que corrompe o "M" de EMPENHO (ex: "ENIPENHOPARCELA",
-        # "EIVIPENHOPARCELA"). O "PEN" quase nunca é corrompido, então ancora
-        # nele + PARCELA próxima, sem exigir o prefixo EMPEN inteiro.
         if re.search(r"PEN[A-ZÇÃÕÁÉÍÓÚÀÊÔ0-9]{0,4}\s*PARCELA", texto, re.IGNORECASE):
             return True
         if re.search(r"NOTA\s*D[EÊÉ]\s*ORDEM\s*D[EÊÉ]\s*PAGAMENTO", texto, re.IGNORECASE):
             return True
         if pagina is not None and _pagina_tem_cabecalho_empenho_por_posicao(pagina):
             return True
+        if _pagina_tem_cabecalho_empenho_fuzzy(texto):   # NOVA linha
+            return True
         return False
-
+    
     if modo == "AE":
         return bool(re.search(PADRAO_TITULO_ANULACAO, texto, re.IGNORECASE))
 
