@@ -11,6 +11,7 @@ lote, só documentos já separados, um por vez, como sempre esperou.
 """
 
 import os
+import logging
 import threading
 import time
 
@@ -18,6 +19,8 @@ from watchdog.events import FileSystemEventHandler
 from utils.arquivo import aguardar_arquivo_livre
 from config import PADRAO_ARQUIVO_JA_PROCESSADO
 from separador_lote import agrupar_paginas_por_documento, separar_pdf_em_documentos
+
+log = logging.getLogger(__name__)
 
 
 def arquivo_esta_estavel(caminho, checagens=3, intervalo=0.5):
@@ -76,9 +79,13 @@ def _separar_se_for_lote(caminho, fila_saida, vigia, modo="principal"):
     pra entender a diferença. É configurado uma vez, ao ligar o
     monitoramento (ver VigiaDePasta), não por arquivo.
 
-    Se NÃO for um lote (documento único, ou não deu pra checar por
-    algum erro de leitura), retorna False - quem chamou deve colocar o
-    caminho original na fila normalmente, como já fazia antes.
+    Se for um PDF com várias páginas e nenhum corte for detectado, ele é
+    colocado na fila com um aviso para revisão, em vez de ser renomeado
+    automaticamente como se a detecção estivesse certa.
+
+    Se NÃO for um lote (documento de uma página, ou não deu pra checar
+    por algum erro de leitura), retorna False - quem chamou deve colocar
+    o caminho original na fila normalmente.
     """
     try:
         grupos = agrupar_paginas_por_documento(caminho, modo=modo)
@@ -87,9 +94,18 @@ def _separar_se_for_lote(caminho, fila_saida, vigia, modo="principal"):
         # PDF estiver corrompido de verdade, o erro real aparece do
         # mesmo jeito na hora de extrair os dados, onde já existe
         # tratamento pra isso.
+        log.exception("Não foi possível verificar se o PDF é um lote: %s", caminho)
         return False
 
     if len(grupos) <= 1:
+        if grupos and len(grupos[0]) > 1:
+            motivo = (
+                "PDF com várias páginas sem cortes detectados; confira se "
+                "é um documento único ou um lote não separado"
+            )
+            vigia._marcar_motivo_revisao(caminho, motivo)
+            fila_saida.put(caminho)
+            return True
         return False
 
     pasta = os.path.dirname(caminho)
@@ -134,6 +150,18 @@ class VigiaDePasta(FileSystemEventHandler):
         self.modo_lote = modo_lote
         self._ignorar = set()
         self._lock_ignorar = threading.Lock()
+        self._em_processamento = set()
+        self._lock_processamento = threading.Lock()
+        self._vistos = {}
+        self._motivos_revisao = {}
+
+    def _marcar_motivo_revisao(self, caminho, motivo):
+        with self._lock_processamento:
+            self._motivos_revisao[os.path.abspath(caminho)] = motivo
+
+    def consumir_motivo_revisao(self, caminho):
+        with self._lock_processamento:
+            return self._motivos_revisao.pop(os.path.abspath(caminho), None)
 
     def _marcar_para_ignorar(self, caminho):
         with self._lock_ignorar:
@@ -155,6 +183,10 @@ class VigiaDePasta(FileSystemEventHandler):
     def on_moved(self, event):
         if event.is_directory:
             return
+        caminho_origem = os.path.abspath(event.src_path)
+        with self._lock_processamento:
+            self._vistos.pop(caminho_origem, None)
+            self._motivos_revisao.pop(caminho_origem, None)
         self._tratar_arquivo_novo(event.dest_path)
 
     def _tratar_arquivo_novo(self, caminho_arquivo):
@@ -163,6 +195,11 @@ class VigiaDePasta(FileSystemEventHandler):
             return
         if PADRAO_ARQUIVO_JA_PROCESSADO.match(nome_arquivo):
             return  # já é um nome que o programa mesmo gerou, ignora
+        caminho_abs = os.path.abspath(caminho_arquivo)
+        with self._lock_processamento:
+            if caminho_abs in self._em_processamento:
+                return
+            self._em_processamento.add(caminho_abs)
 
         # Roda a espera de estabilidade numa thread separada, pra não
         # travar o watchdog, e só bota na fila quando o arquivo estiver
@@ -171,13 +208,52 @@ class VigiaDePasta(FileSystemEventHandler):
         # rodando em outra thread, marcar o caminho antes da gente
         # chegar na hora de decidir se enfileira ou não).
         def esperar_e_enfileirar(caminho):
-            if not arquivo_esta_estavel(caminho):
-                return
-            if _separar_se_for_lote(caminho, self.fila_saida, self, modo=self.modo_lote):
-                return  # já colocou cada documento gerado na fila
-            if self._deve_ignorar(caminho):
-                return  # esse próprio arquivo já foi enfileirado por outro caminho
-            self.fila_saida.put(caminho)
+            try:
+                if not arquivo_esta_estavel(caminho):
+                    return
+                if not os.path.isfile(caminho):
+                    return
+
+                stat = os.stat(caminho)
+                assinatura = (stat.st_size, stat.st_mtime_ns)
+                with self._lock_processamento:
+                    if self._vistos.get(os.path.abspath(caminho)) == assinatura:
+                        return
+
+                if self._deve_ignorar(caminho):
+                    with self._lock_processamento:
+                        self._vistos[os.path.abspath(caminho)] = assinatura
+                    return
+                if _separar_se_for_lote(
+                    caminho, self.fila_saida, self, modo=self.modo_lote
+                ):
+                    with self._lock_processamento:
+                        self._vistos[os.path.abspath(caminho)] = assinatura
+                    return  # já colocou cada documento gerado na fila
+
+                self.fila_saida.put(caminho)
+                with self._lock_processamento:
+                    self._vistos[os.path.abspath(caminho)] = assinatura
+            except Exception:
+                log.exception("Falha ao verificar PDF recebido: %s", caminho)
+                if os.path.isfile(caminho):
+                    self.fila_saida.put(caminho)
+                    try:
+                        stat = os.stat(caminho)
+                    except OSError:
+                        log.exception(
+                            "Não foi possível registrar o PDF após falha: %s",
+                            caminho,
+                        )
+                    else:
+                        with self._lock_processamento:
+                            self._vistos[os.path.abspath(caminho)] = (
+                                stat.st_size,
+                                stat.st_mtime_ns,
+                            )
+            finally:
+                with self._lock_processamento:
+                    self._em_processamento.discard(os.path.abspath(caminho))
 
         threading.Thread(
             target=esperar_e_enfileirar, args=(caminho_arquivo,), daemon=True

@@ -51,6 +51,8 @@ com votação ponderada para maior robustez contra OCR corrompido.
 
 import os
 import re
+import tempfile
+import threading
 import pdfplumber
 import unicodedata
 from difflib import SequenceMatcher
@@ -58,6 +60,7 @@ from difflib import SequenceMatcher
 from pypdf import PdfReader, PdfWriter
 import logging
 log = logging.getLogger(__name__)
+_LOCK_SEPARACAO = threading.Lock()
 
 from config import PADRAO_TITULO_ANULACAO, PADRAO_TITULO_COMPLEMENTACAO
 from contador_minuta import obter_proxima_minuta, registrar_minutas_usadas
@@ -90,6 +93,9 @@ _MARCADORES_OUTRO_TIPO_BRUTOS = (
     "AUTORIZACAO DE EMPENHO",       # título da AE
     "AUTORIZACAO DE FORNECIMENTO",  # título alternativo da AE ("Autorização de Fornecimento/Execução")
     "NOTA DE ORDEM DE PAGAMENTO",   # título do Extra Orçamentário
+    "NOTA DE EMPENHO",              # página 2 nativa do próprio DOC (anexo, nunca início de documento
+                                     # novo) - "NOTA DE EMPENHO" sozinho tem letras parecidas demais com
+                                     # o alvo do fuzzy ("EMPENHOPARCELA") e causava corte falso aqui
 )
 _MARCADORES_OUTRO_TIPO_FUZZY = tuple(
     _normalizar_para_fuzzy(m) for m in _MARCADORES_OUTRO_TIPO_BRUTOS
@@ -152,6 +158,7 @@ def _pagina_tem_cabecalho_empenho_fuzzy(texto, limiar=0.72):
                 return True
 
     return False
+
 
 def _pagina_tem_cabecalho_empenho_por_posicao(pagina):
     """
@@ -226,9 +233,29 @@ def pagina_e_inicio_de_documento(texto, modo="principal", pagina=None):
             return True
         if re.search(r"NOTA\s*D[EÊÉ]\s*ORDEM\s*D[EÊÉ]\s*PAGAMENTO", texto, re.IGNORECASE):
             return True
+        if re.search(r"NOTA\s*D[EÊÉF]\.?\s*[OÓ]RDEM\s*D[EÊÉF]\.?\s*PAGAMENTO", texto, re.IGNORECASE):
+            return True
+        # NOVO: segunda "DE" (antes de PAGAMENTO) virando consoante solta
+        # (Dh, Db, DÊ...) e "PAGAMENTO" virando "PAC AMENTO" (G->C + espaço
+        # extra intercalado). Caso real: "NOTA DE ORDEM Dh PAGAMENTO",
+        # "NOTA DE ORDEM DÊ PAC AMENTO".
+        if re.search(
+            r"NOTA\s*D[EÊÉF]\.?\s*ORDEM\s*D[EÊÉFHhBb]\.?\s*PA[GC]\s*AMENTO",
+            texto, re.IGNORECASE,
+        ):
+            return True
+        # NOVO: "M" virando "IVI" (mesmo padrão de dígrafo já visto em
+        # EMPENHO->ENIPENHO), podendo atingir o M de ORDEM e/ou o M de
+        # PAGAMENTO. Caso real: "NOTA DE ORDEIVI DE PAGAMENTO",
+        # "NOTA DE ORDEM DE PAG AIVIENTO".
+        if re.search(
+            r"NOTA\s*D[EÊÉF]\.?\s*ORD[EÊÉ]?(?:M|IVI)\s*D[EÊÉF]\.?\s*PA[GC]?\s*A(?:M|IVI)ENTO",
+            texto, re.IGNORECASE,
+        ):
+            return True
         if pagina is not None and _pagina_tem_cabecalho_empenho_por_posicao(pagina):
             return True
-        if _pagina_tem_cabecalho_empenho_fuzzy(texto):   # NOVA linha
+        if _pagina_tem_cabecalho_empenho_fuzzy(texto):
             return True
         return False
     
@@ -316,66 +343,98 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
     não processado".
 
     O parâmetro "remover_original" controla um detalhe de segurança:
-    se o chamador for apagar o PDF de lote original logo em seguida
-    (como faz monitoramento.py no modo automático), passe
-    remover_original=True: o programa escreve tudo em arquivos
-    temporários primeiro, SÓ DEPOIS apaga o lote original - assim nunca
-    existe risco de tentar sobrescrever um arquivo que ainda está sendo
-    lido.
+    se o chamador quiser remover o PDF de lote original (como faz
+    monitoramento.py no modo automático), passe remover_original=True.
+    O original só é removido depois que todos os documentos foram
+    gravados, movidos para os nomes finais e registrados no contador.
+    Se alguma etapa falhar, as saídas parciais são limpas e o original
+    permanece disponível.
 
     Retorna a lista de caminhos dos PDFs individuais gerados, na ordem
     em que os documentos apareceram no lote original.
     """
-    grupos = agrupar_paginas_por_documento(caminho_pdf_lote, modo=modo)
-    os.makedirs(pasta_saida, exist_ok=True)
+    with _LOCK_SEPARACAO:
+        grupos = agrupar_paginas_por_documento(caminho_pdf_lote, modo=modo)
+        if not grupos:
+            return []
 
-    temporarios = []
-    with open(caminho_pdf_lote, "rb") as arquivo_lote:
-        reader = PdfReader(arquivo_lote)
-        for numero, indices_paginas in enumerate(grupos, start=1):
-            writer = PdfWriter()
-            for indice in indices_paginas:
-                writer.add_page(reader.pages[indice])
+        os.makedirs(pasta_saida, exist_ok=True)
+        temporarios = []
+        caminhos_gerados = []
 
-            caminho_tmp = os.path.join(
-                pasta_saida, f".tmp_separando_{os.getpid()}_{numero:04d}.pdf"
-            )
-            with open(caminho_tmp, "wb") as saida_tmp:
-                writer.write(saida_tmp)
-            temporarios.append(caminho_tmp)
-
-    if remover_original:
         try:
-            # ANTES: os.remove(caminho_pdf_lote)
-            if not remover_com_retry(caminho_pdf_lote):
-                log.warning(f"Não foi possível remover lote original (travado): {caminho_pdf_lote}")
-        except OSError:
-            pass
+            with open(caminho_pdf_lote, "rb") as arquivo_lote:
+                reader = PdfReader(arquivo_lote)
+                for indices_paginas in grupos:
+                    with tempfile.NamedTemporaryFile(
+                        prefix=".tmp_separando_",
+                        suffix=".pdf",
+                        dir=pasta_saida,
+                        delete=False,
+                    ) as saida_tmp:
+                        caminho_tmp = saida_tmp.name
+                    temporarios.append(caminho_tmp)
 
-    primeiro_numero, digitos = obter_proxima_minuta(pasta_saida)
+                    writer = PdfWriter()
+                    for indice in indices_paginas:
+                        writer.add_page(reader.pages[indice])
+                    with open(caminho_tmp, "wb") as saida:
+                        writer.write(saida)
 
-    caminhos_gerados = []
-    for indice, caminho_tmp in enumerate(temporarios):
-        numero = primeiro_numero + indice
-        nome_saida = f"DOC_{numero:0{digitos}d}.pdf"
-        caminho_saida = os.path.join(pasta_saida, nome_saida)
+            primeiro_numero, digitos = obter_proxima_minuta(pasta_saida)
+            numero = primeiro_numero
+            for caminho_tmp in temporarios:
+                caminho_saida = os.path.join(
+                    pasta_saida, f"DOC_{numero:0{digitos}d}.pdf"
+                )
+                while os.path.exists(caminho_saida):
+                    numero += 1
+                    caminho_saida = os.path.join(
+                        pasta_saida, f"DOC_{numero:0{digitos}d}.pdf"
+                    )
 
-        while os.path.exists(caminho_saida):
-            numero += 1
-            nome_saida = f"DOC_{numero:0{digitos}d}.pdf"
-            caminho_saida = os.path.join(pasta_saida, nome_saida)
+                if not renomear_com_retry(caminho_tmp, caminho_saida):
+                    raise OSError(
+                        "Falha ao mover temporário para final: "
+                        f"{caminho_tmp} -> {caminho_saida}"
+                    )
+                caminhos_gerados.append(caminho_saida)
+                numero += 1
 
-        # ANTES: os.replace(caminho_tmp, caminho_saida)
-        if not renomear_com_retry(caminho_tmp, caminho_saida):
-            raise OSError(f"Falha ao mover temporário para final (travado): {caminho_tmp} -> {caminho_saida}")
-        caminhos_gerados.append(caminho_saida)
+            ultimo_numero_usado = numero - 1
+            registrar_minutas_usadas(
+                pasta_saida,
+                primeiro_numero,
+                quantidade=ultimo_numero_usado - primeiro_numero + 1,
+                digitos=digitos,
+            )
 
-    ultimo_numero_usado = int(os.path.splitext(os.path.basename(caminhos_gerados[-1]))[0].split("_")[1])
-    registrar_minutas_usadas(
-        pasta_saida,
-        primeiro_numero,
-        quantidade=(ultimo_numero_usado - primeiro_numero + 1),
-        digitos=digitos,
-    )
+            if remover_original and not remover_com_retry(caminho_pdf_lote):
+                if os.path.exists(caminho_pdf_lote):
+                    raise OSError(
+                        f"Não foi possível remover o PDF de lote original: "
+                        f"{caminho_pdf_lote}"
+                    )
 
-    return caminhos_gerados
+            return caminhos_gerados
+        except Exception:
+            if not remover_original or os.path.exists(caminho_pdf_lote):
+                for caminho_gerado in caminhos_gerados:
+                    try:
+                        os.remove(caminho_gerado)
+                    except OSError:
+                        log.exception(
+                            "Não foi possível limpar saída parcial: %s",
+                            caminho_gerado,
+                        )
+            raise
+        finally:
+            for caminho_tmp in temporarios:
+                if os.path.exists(caminho_tmp):
+                    try:
+                        os.remove(caminho_tmp)
+                    except OSError:
+                        log.exception(
+                            "Não foi possível limpar arquivo temporário: %s",
+                            caminho_tmp,
+                        )

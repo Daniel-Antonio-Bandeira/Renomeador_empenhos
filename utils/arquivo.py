@@ -36,8 +36,19 @@ def aguardar_arquivo_livre(caminho, max_tentativas=10, intervalo_inicial=0.2, in
     return False
 
 
-def renomear_com_retry(origem, destino, max_tentativas=10, intervalo_inicial=0.2, intervalo_max=2.0):
-    """Renomeia com retry para WinError 32 / arquivo em uso."""
+def renomear_com_retry(
+    origem,
+    destino,
+    max_tentativas=10,
+    intervalo_inicial=0.2,
+    intervalo_max=2.0,
+    substituir=False,
+):
+    """Renomeia com retry para WinError 32 / arquivo em uso.
+
+    Quando ``substituir`` é verdadeiro, substitui atomicamente um destino
+    existente. O padrão mantém o comportamento seguro de nunca sobrescrever.
+    """
     if not aguardar_arquivo_livre(origem, max_tentativas, intervalo_inicial, intervalo_max):
         return False
     if os.path.exists(destino):
@@ -46,7 +57,10 @@ def renomear_com_retry(origem, destino, max_tentativas=10, intervalo_inicial=0.2
     intervalo = intervalo_inicial
     for tentativa in range(1, max_tentativas + 1):
         try:
-            os.rename(origem, destino)
+            if substituir:
+                os.replace(origem, destino)
+            else:
+                os.rename(origem, destino)
             if tentativa > 1:
                 log.debug(f"Renomeado após {tentativa} tentativas: {origem} -> {destino}")
             return True
