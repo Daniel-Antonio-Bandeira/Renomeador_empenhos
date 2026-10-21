@@ -78,6 +78,26 @@ def detectar_tipo_documento(texto):
         return "empenho"
     if re.search(r"NOTA\s*D[EÊÉ]\s*ORDEM\s*D[EÊÉ]\s*PAGAMENTO", texto, re.IGNORECASE):
         return "extra_orcamentario"
+    if re.search(r"NOTA\s*D[EÊÉF]\.?\s*[OÓ]RDEM\s*D[EÊÉF]\.?\s*PAGAMENTO", texto, re.IGNORECASE):
+        return "extra_orcamentario"
+    # NOVO: segunda "DE" (antes de PAGAMENTO) virando consoante solta
+    # (Dh, Db, DÊ...) e "PAGAMENTO" virando "PAC AMENTO" (G->C + espaço
+    # extra intercalado). Caso real: "NOTA DE ORDEM Dh PAGAMENTO",
+    # "NOTA DE ORDEM DÊ PAC AMENTO".
+    if re.search(
+        r"NOTA\s*D[EÊÉF]\.?\s*ORDEM\s*D[EÊÉFHhBb]\.?\s*PA[GC]\s*AMENTO",
+        texto, re.IGNORECASE,
+    ):
+        return "extra_orcamentario"
+    # NOVO: "M" virando "IVI" (mesmo padrão de dígrafo já visto em
+    # EMPENHO->ENIPENHO), podendo atingir o M de ORDEM e/ou o M de
+    # PAGAMENTO. Caso real: "NOTA DE ORDEIVI DE PAGAMENTO",
+    # "NOTA DE ORDEM DE PAG AIVIENTO".
+    if re.search(
+        r"NOTA\s*D[EÊÉF]\.?\s*ORD[EÊÉ]?(?:M|IVI)\s*D[EÊÉF]\.?\s*PA[GC]?\s*A(?:M|IVI)ENTO",
+        texto, re.IGNORECASE,
+    ):
+        return "extra_orcamentario"
     if re.search(PADRAO_TITULO_ANULACAO, texto, re.IGNORECASE):
         return "anulacao_empenho"
     if re.search(PADRAO_TITULO_COMPLEMENTACAO, texto, re.IGNORECASE):

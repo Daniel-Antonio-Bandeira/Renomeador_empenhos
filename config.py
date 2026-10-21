@@ -54,7 +54,7 @@ from datetime import datetime
 # nenhum arquivo .env, o programa continua funcionando normalmente com os
 # valores padrão hardcoded abaixo - só não lê o .env.
 try:
-    from dotenv import load_dotenv
+    from dotenv import load_dotenv 
 
     load_dotenv()
 except ImportError:
@@ -73,8 +73,8 @@ PADROES_EMPENHO = {
         r"da\s*Ficha[\s\S]*?(\d{6,7})/\d{4}",
     ],
     "empenho": [
-        r"do\s*Empenho[\s\S]*?(\d{6,7})/\d{4}",
-        r"EMPENHO\s*PARCELA\s*[:,]\s*(\d+)\s*-\s*\d+",
+        r"EMPENHO\s*PARCELA\s*[:,]\s*(\d+)\s*-\s*\d+",   # validado - agora tem prioridade quando bate
+        r"do\s*Empenho[\s\S]{0,80}?(\d{6,7})/\d{4}",     # fallback - só "ganha" quando o de cima não bate
     ],
     "parcela": [
         r"EMPENHO\s*PARCELA\s*[:,]\s*\d+\s*-\s*(\d+)",

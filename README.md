@@ -35,16 +35,19 @@ processados por dia.
    processar automaticamente qualquer PDF novo que aparecer (com ou sem
    confirmação manual, dependendo do modo escolhido). Arquivos processados em
    lote entram numa fila e são tratados um de cada vez, evitando condição de
-   corrida entre arquivos que chegam juntos.
+   corrida entre arquivos que chegam juntos. PDFs com várias páginas sem
+   cortes detectados são encaminhados para revisão, em vez de serem renomeados
+   automaticamente como se a detecção fosse certa.
 7. **Calculadora de divisão de pastas físicas**: dado um conjunto de PDFs já
    renomeados, calcula onde cortar para formar pastas físicas de arquivo
    (por número de folhas), sem nunca dividir um documento no meio, respeitando
    a ordem real de digitalização de cada tipo de documento.
-8. **Anexação de documentos AEXX (AE, EC, etc.)**: anexa documentos de anulação
-   (AE), complementação (EC), etc. ao final dos documentos correspondentes,
-   localizando-os por **ficha** e **empenho** extraídos do próprio documento AE/EC.
-   Os arquivos originais são preservados e o resultado é salvo em uma pasta de
-   saída separada com versionamento automático (_v2, _v3...).
+8. **Anexação de documentos AE**: anexa documentos de anulação ao final dos
+   documentos correspondentes, localizando-os por **ficha** e **empenho**
+   extraídos da própria AE. Os arquivos originais são preservados e o resultado
+   é salvo em uma pasta de saída separada com versionamento automático
+   (_v2, _v3...). A interface atual aceita arquivos AE; anexação de EC não está
+   implementada.
 
 ## Resultado
 
