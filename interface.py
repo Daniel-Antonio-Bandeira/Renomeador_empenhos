@@ -606,10 +606,8 @@ class App:
                     if motivo_revisao:
                         messagebox.showwarning(
                             "PDF precisa de conferência",
-                            f"{os.path.basename(caminho)} tem várias páginas, "
-                            "mas não foi possível identificar cortes com "
-                            "segurança. Confira se é um documento único antes "
-                            "de confirmar a renomeação.",
+                            f"{os.path.basename(caminho)}:\n{motivo_revisao}\n\n"
+                            "Confira o arquivo antes de confirmar a renomeação.",
                         )
                     if hasattr(self, "status_var"):
                         self.status_var.set(

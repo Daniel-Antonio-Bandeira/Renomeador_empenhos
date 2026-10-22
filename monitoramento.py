@@ -23,14 +23,33 @@ from separador_lote import agrupar_paginas_por_documento, separar_pdf_em_documen
 log = logging.getLogger(__name__)
 
 
-def arquivo_esta_estavel(caminho, checagens=3, intervalo=0.5):
+# Quantas rodadas de "esperar o arquivo ficar livre" (cada uma leva ~15s
+# no pior caso, ver aguardar_arquivo_livre) antes de desistir e mandar o
+# arquivo pra revisão manual. 8 rodadas = ~2 minutos.
+TENTATIVAS_ESTABILIDADE = 8
+
+# Quanto tempo (segundos) uma marca de "arquivo gerado pelo separador"
+# continua valendo. Passado isso, a marca é considerada velha e descartada
+# - senão ela poderia "engolir" um arquivo novo do scanner que por acaso
+# tenha o mesmo nome (ex: DOC_0050.pdf).
+VALIDADE_MARCA_IGNORAR_S = 30
+
+
+def arquivo_esta_estavel(caminho, checagens=3, intervalo=0.5, tempo_max=120):
     """
     Espera o tamanho do arquivo parar de mudar E o arquivo estar livre para escrita.
     Evita ler um PDF que o scanner ainda está gravando.
+
+    tempo_max evita ficar preso pra sempre num arquivo que nunca estabiliza
+    (ex: tamanho 0 eternamente).
     """
+    inicio = time.monotonic()
     tamanho_anterior = -1
     estavel_desde = 0
     while estavel_desde < checagens:
+        if time.monotonic() - inicio > tempo_max:
+            log.warning("Arquivo não estabilizou em %ss: %s", tempo_max, caminho)
+            return False
         try:
             tamanho_atual = os.path.getsize(caminho)
         except OSError:
@@ -90,12 +109,16 @@ def _separar_se_for_lote(caminho, fila_saida, vigia, modo="principal"):
     try:
         grupos = agrupar_paginas_por_documento(caminho, modo=modo)
     except Exception:
-        # Não deu pra nem checar - deixa seguir pro fluxo normal. Se o
-        # PDF estiver corrompido de verdade, o erro real aparece do
-        # mesmo jeito na hora de extrair os dados, onde já existe
-        # tratamento pra isso.
+        # Não deu pra nem checar. ANTES: seguia pro fluxo normal e um lote
+        # inteiro podia ser renomeado como se fosse UM documento. AGORA:
+        # vai pra fila COM motivo de revisão, pra nunca renomear
+        # automaticamente um arquivo que não conseguimos verificar.
         log.exception("Não foi possível verificar se o PDF é um lote: %s", caminho)
-        return False
+        vigia._marcar_motivo_revisao(
+            caminho, "não foi possível verificar se é um lote (erro ao ler o PDF)"
+        )
+        fila_saida.put(caminho)
+        return True
 
     if len(grupos) <= 1:
         if grupos and len(grupos[0]) > 1:
@@ -148,7 +171,7 @@ class VigiaDePasta(FileSystemEventHandler):
         super().__init__()
         self.fila_saida = fila_saida
         self.modo_lote = modo_lote
-        self._ignorar = set()
+        self._ignorar = {}  # caminho_abs -> instante (monotonic) em que foi marcado
         self._lock_ignorar = threading.Lock()
         self._em_processamento = set()
         self._lock_processamento = threading.Lock()
@@ -165,13 +188,29 @@ class VigiaDePasta(FileSystemEventHandler):
 
     def _marcar_para_ignorar(self, caminho):
         with self._lock_ignorar:
-            self._ignorar.add(os.path.abspath(caminho))
+            self._ignorar[os.path.abspath(caminho)] = time.monotonic()
 
     def _deve_ignorar(self, caminho):
+        """
+        True só se o caminho foi marcado pelo separador HÁ POUCO TEMPO.
+        Marcas velhas são descartadas: antes, uma marca que nunca era
+        consumida (porque o arquivo já tinha sido renomeado quando o
+        evento do watchdog chegou) ficava pra sempre e fazia o programa
+        ignorar um arquivo NOVO do scanner com o mesmo nome (ex: DOC_0050.pdf).
+        """
         caminho_abs = os.path.abspath(caminho)
+        agora = time.monotonic()
         with self._lock_ignorar:
+            # limpa marcas vencidas
+            vencidas = [
+                c for c, t in self._ignorar.items()
+                if agora - t > VALIDADE_MARCA_IGNORAR_S
+            ]
+            for c in vencidas:
+                del self._ignorar[c]
+
             if caminho_abs in self._ignorar:
-                self._ignorar.discard(caminho_abs)
+                del self._ignorar[caminho_abs]
                 return True
         return False
 
@@ -209,18 +248,49 @@ class VigiaDePasta(FileSystemEventHandler):
         # chegar na hora de decidir se enfileira ou não).
         def esperar_e_enfileirar(caminho):
             try:
-                if not arquivo_esta_estavel(caminho):
+                log.info("Arquivo novo detectado: %s", caminho)
+
+                # Tenta várias vezes antes de desistir (lote grande pode
+                # demorar a ser gravado, antivírus pode segurar o arquivo).
+                estavel = False
+                for tentativa in range(1, TENTATIVAS_ESTABILIDADE + 1):
+                    if not os.path.exists(caminho):
+                        # sumiu (foi renomeado/movido por outro fluxo) - nada a fazer
+                        log.info("Arquivo não existe mais, ignorando: %s", caminho)
+                        return
+                    if arquivo_esta_estavel(caminho):
+                        estavel = True
+                        break
+                    log.warning(
+                        "Arquivo ainda não estável (rodada %s/%s): %s",
+                        tentativa, TENTATIVAS_ESTABILIDADE, caminho,
+                    )
+
+                if not estavel:
+                    # NÃO desiste em silêncio: manda pra revisão manual.
+                    log.error("Arquivo nunca ficou estável, enviando pra revisão: %s", caminho)
+                    if os.path.isfile(caminho):
+                        self._marcar_motivo_revisao(
+                            caminho,
+                            "arquivo não ficou disponível pra leitura "
+                            "(scanner/antivírus ainda segurando); tente de novo",
+                        )
+                        self.fila_saida.put(caminho)
                     return
+
                 if not os.path.isfile(caminho):
+                    log.info("Arquivo sumiu após estabilizar: %s", caminho)
                     return
 
                 stat = os.stat(caminho)
                 assinatura = (stat.st_size, stat.st_mtime_ns)
                 with self._lock_processamento:
                     if self._vistos.get(os.path.abspath(caminho)) == assinatura:
+                        log.info("Arquivo já visto (mesmo tamanho/data), ignorando: %s", caminho)
                         return
 
                 if self._deve_ignorar(caminho):
+                    log.info("Arquivo gerado pelo separador (marca válida), ignorando: %s", caminho)
                     with self._lock_processamento:
                         self._vistos[os.path.abspath(caminho)] = assinatura
                     return
@@ -237,6 +307,11 @@ class VigiaDePasta(FileSystemEventHandler):
             except Exception:
                 log.exception("Falha ao verificar PDF recebido: %s", caminho)
                 if os.path.isfile(caminho):
+                    # ANTES: ia pra fila sem aviso e um lote que falhou ao
+                    # separar podia ser renomeado como documento único.
+                    self._marcar_motivo_revisao(
+                        caminho, "falha ao separar/verificar o PDF (veja o log)"
+                    )
                     self.fila_saida.put(caminho)
                     try:
                         stat = os.stat(caminho)
