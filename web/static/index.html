@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Renomeador de Empenhos</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topo">
+    <div class="marca">
+      <span class="marca-nome">Renomeador de Empenhos</span>
+      <span class="marca-sub">Prefeitura de Monte Santo de Minas</span>
+    </div>
+    <div class="topo-acoes">
+      <span id="pill" class="pill pill-parado"><span class="pill-ponto"></span><span id="pill-texto">Carregando…</span></span>
+      <button id="btn-encerrar" class="btn btn-quieto" type="button">Encerrar programa</button>
+    </div>
+  </header>
+
+  <main id="app" class="conteudo"></main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

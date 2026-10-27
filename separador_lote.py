@@ -90,6 +90,9 @@ _MARCADORES_OUTRO_TIPO_BRUTOS = (
     "AUTORIZACAO DE EMPENHO",       # título da AE
     "AUTORIZACAO DE FORNECIMENTO",  # título alternativo da AE ("Autorização de Fornecimento/Execução")
     "NOTA DE ORDEM DE PAGAMENTO",   # título do Extra Orçamentário
+    "NOTA DE EMPENHO",              # página 2 nativa do próprio DOC (anexo, nunca início de documento
+                                     # novo) - "NOTA DE EMPENHO" sozinho tem letras parecidas demais com
+                                     # o alvo do fuzzy ("EMPENHOPARCELA") e causava corte falso aqui
 )
 _MARCADORES_OUTRO_TIPO_FUZZY = tuple(
     _normalizar_para_fuzzy(m) for m in _MARCADORES_OUTRO_TIPO_BRUTOS
@@ -152,6 +155,7 @@ def _pagina_tem_cabecalho_empenho_fuzzy(texto, limiar=0.72):
                 return True
 
     return False
+
 
 def _pagina_tem_cabecalho_empenho_por_posicao(pagina):
     """
@@ -226,9 +230,29 @@ def pagina_e_inicio_de_documento(texto, modo="principal", pagina=None):
             return True
         if re.search(r"NOTA\s*D[EÊÉ]\s*ORDEM\s*D[EÊÉ]\s*PAGAMENTO", texto, re.IGNORECASE):
             return True
+        if re.search(r"NOTA\s*D[EÊÉF]\.?\s*[OÓ]RDEM\s*D[EÊÉF]\.?\s*PAGAMENTO", texto, re.IGNORECASE):
+            return True
+        # NOVO: segunda "DE" (antes de PAGAMENTO) virando consoante solta
+        # (Dh, Db, DÊ...) e "PAGAMENTO" virando "PAC AMENTO" (G->C + espaço
+        # extra intercalado). Caso real: "NOTA DE ORDEM Dh PAGAMENTO",
+        # "NOTA DE ORDEM DÊ PAC AMENTO".
+        if re.search(
+            r"NOTA\s*D[EÊÉF]\.?\s*ORDEM\s*D[EÊÉFHhBb]\.?\s*PA[GC]\s*AMENTO",
+            texto, re.IGNORECASE,
+        ):
+            return True
+        # NOVO: "M" virando "IVI" (mesmo padrão de dígrafo já visto em
+        # EMPENHO->ENIPENHO), podendo atingir o M de ORDEM e/ou o M de
+        # PAGAMENTO. Caso real: "NOTA DE ORDEIVI DE PAGAMENTO",
+        # "NOTA DE ORDEM DE PAG AIVIENTO".
+        if re.search(
+            r"NOTA\s*D[EÊÉF]\.?\s*ORD[EÊÉ]?(?:M|IVI)\s*D[EÊÉF]\.?\s*PA[GC]?\s*A(?:M|IVI)ENTO",
+            texto, re.IGNORECASE,
+        ):
+            return True
         if pagina is not None and _pagina_tem_cabecalho_empenho_por_posicao(pagina):
             return True
-        if _pagina_tem_cabecalho_empenho_fuzzy(texto):   # NOVA linha
+        if _pagina_tem_cabecalho_empenho_fuzzy(texto):
             return True
         return False
     
