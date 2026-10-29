@@ -153,31 +153,17 @@ ROTULOS_EMPENHO_TIPO = {
 }
 
 # Anulação de Empenho (AE) - o código AE vem do TÍTULO do documento, não
-# do campo "Tipo:" (que aqui descreve o empenho original sendo anulado,
-# e pode ser Global, Estimativo ou Ordinário). O campo "tipo_original" é
-# só informativo, pra você conferir na tela de confirmação - não entra
-# no nome do arquivo.
+# do campo "Tipo:". O ÚNICO dado extraído é o número da própria AE (o
+# "Nº" do título "NOTA DE ANULAÇÃO DE EMPENHO Nº ..."), que é o que vai
+# no nome do arquivo (ex: AE_6.pdf). Ficha, empenho anulado e tipo do
+# empenho original foram REMOVIDOS: não entram no nome, e só geravam
+# avisos falsos de "valores diferentes" na tela de confirmação.
 PADROES_ANULACAO_EMPENHO = {
     "numero": [_PADRAO_NUMERO_EMPENHO],
-    "ficha": [
-        r"Ficha\s*[:,]?\s*(\d+)",
-        r"Ficha\s+(\d+)",
-    ],
-    "empenho": [
-        r"Empenho\s*[:,]?\s*(\d+)",
-        r"Empenho\s+(\d+)",
-        r"Empenho\s*:\s*(\d[\d\s]{3,8}\d)\s*/\s*\d{4}",
-    ],
-    "tipo_original": [
-        r"Tipo\s*(?:de\s*Empenho)?\s*:?\s*(Estimativo|Global|Ordin[aá]rio)",
-    ],
 }
 
 ROTULOS_ANULACAO_EMPENHO = {
     "numero": "Número da própria AE",
-    "ficha": "Ficha",
-    "empenho": "Empenho anulado",
-    "tipo_original": "Tipo do empenho original (informativo)",
 }
 
 # Complementação de Empenho (EC) - mesma lógica da Anulação: o código EC
