@@ -59,9 +59,10 @@ from pypdf import PdfReader, PdfWriter
 import logging
 log = logging.getLogger(__name__)
 
-from config import PADRAO_TITULO_ANULACAO, PADRAO_TITULO_COMPLEMENTACAO
-from contador_minuta import obter_proxima_minuta, registrar_minutas_usadas
+from .config import PADRAO_TITULO_ANULACAO, PADRAO_TITULO_COMPLEMENTACAO
+from .contador_minuta import obter_proxima_minuta, registrar_minutas_usadas
 from utils.arquivo import remover_com_retry, renomear_com_retry
+from core.orientacao import corrigir_orientacao_no_lugar
 #from detection_engine import pagina_e_inicio_de_documento
 
 _ALVO_CABECALHO_EMPENHO_PARCELA = "EMPENHOPARCELA"
@@ -408,6 +409,12 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
             with open(caminho_tmp, "wb") as saida_tmp:
                 writer.write(saida_tmp)
             temporarios.append(caminho_tmp)
+
+            rel = corrigir_orientacao_no_lugar(caminho_tmp)
+            if rel["giradas"]:
+                log.info(f"Orientação corrigida em {os.path.basename(caminho_tmp)}: {rel['giradas']}")
+            if rel["sem_certeza"]:
+                log.warning(f"Página(s) em paisagem sem certeza em {os.path.basename(caminho_tmp)}: {rel['sem_certeza']}")
 
     if remover_original:
         try:

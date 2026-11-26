@@ -15,14 +15,14 @@ from tkinter import filedialog, messagebox
 
 from watchdog.observers import Observer
 
-from config import TIPOS_DOCUMENTO
-from extracao import extrair_dados
-from monitoramento import VigiaDePasta
-from nomeacao import montar_novo_nome, obter_prefixo
-from pastas_fisicas import calcular_divisao_pastas_fisicas
-from separador_lote import agrupar_paginas_por_documento, separar_pdf_em_documentos
+from core.config import TIPOS_DOCUMENTO
+from core.extracao import extrair_dados
+from services.monitoramento import VigiaDePasta
+from core.nomeacao import montar_novo_nome, obter_prefixo
+from core.pastas_fisicas import calcular_divisao_pastas_fisicas
+from core.separador_lote import agrupar_paginas_por_documento, separar_pdf_em_documentos
 from utils.arquivo import renomear_com_retry
-from anexacao_ae import processar_lote_ae, processar_uma_ae
+from core.anexacao_ae import processar_lote_ae, processar_uma_ae
 
 TIPOS_ANEXO = [
     ("AE", "AE — Anulação de Empenho", "Use quando o lote tem só anulações de empenho."),

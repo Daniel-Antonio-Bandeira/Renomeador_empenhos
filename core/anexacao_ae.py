@@ -12,7 +12,7 @@ import os
 import re
 from pypdf import PdfWriter
 
-from extracao import extrair_dados
+from .extracao import extrair_dados
 from utils.arquivo import renomear_com_retry
 
 

@@ -20,7 +20,7 @@ import os
 import sys
 import tkinter as tk
 
-from interface import App
+from desktop.interface import App
 
 
 def _configurar_log():

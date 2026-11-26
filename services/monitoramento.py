@@ -16,8 +16,8 @@ import time
 
 from watchdog.events import FileSystemEventHandler
 from utils.arquivo import aguardar_arquivo_livre
-from config import PADRAO_ARQUIVO_JA_PROCESSADO
-from separador_lote import agrupar_paginas_por_documento, separar_pdf_em_documentos
+from core.config import PADRAO_ARQUIVO_JA_PROCESSADO
+from core.separador_lote import agrupar_paginas_por_documento, separar_pdf_em_documentos
 
 
 def arquivo_esta_estavel(caminho, checagens=3, intervalo=0.5):
