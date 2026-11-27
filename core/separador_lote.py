@@ -207,47 +207,6 @@ def _pagina_tem_cabecalho_empenho_por_posicao(pagina):
     return False
 
 
-# ---------------------------------------------------------------------------
-# MODOS "AE" e "EC": início de documento = a NOTA (a página 1 do documento)
-#
-# Um documento de anulação/complementação tem várias páginas, e DUAS delas
-# trazem o título no texto:
-#   - "NOTA DE ANULAÇÃO DE EMPENHO Nº ..."        -> página 1 (INÍCIO)
-#   - "AUTORIZAÇÃO DE ANULAÇÃO DE EMPENHO"        -> página 2 (ANEXO)
-# O regex antigo (PADRAO_TITULO_ANULACAO) batia nas duas, então cortava na
-# página 2; e, quando o OCR sujava a página 1 (ex: "ANULA(,'ÃO"), não batia
-# nela - resultado: a página 1 ficava sozinha e o resto virava outro arquivo.
-#
-# Regra nova: só a NOTA abre documento. A comparação é feita sobre o texto
-# normalizado (sem acento/pontuação/espaço), o que tolera até 3 caracteres
-# de lixo no meio da palavra ANULAÇÃO/COMPLEMENTAÇÃO. A página de
-# "AUTORIZAÇÃO DE ANULAÇÃO/COMPLEMENTAÇÃO" é excluída explicitamente.
-# ---------------------------------------------------------------------------
-_EXCLUI_AUTORIZACAO_ANULACAO = _normalizar_para_fuzzy("AUTORIZACAO DE ANULACAO")
-_EXCLUI_AUTORIZACAO_COMPLEMENTACAO = _normalizar_para_fuzzy("AUTORIZACAO DE COMPLEMENTACAO")
-_NOTA_ANULACAO_TOLERANTE = re.compile(r"NOTADEANULA[A-Z]{0,3}ODEEMPENHO")
-_NOTA_COMPLEMENTACAO_TOLERANTE = re.compile(r"NOTADECOMPLEMENTA[A-Z]{0,3}ODEEMPENHO")
-
-
-def _pagina_e_inicio_nota_anulacao(texto):
-    limpo = _normalizar_para_fuzzy(texto[:400])
-    if _EXCLUI_AUTORIZACAO_ANULACAO in limpo:
-        return False
-    if _NOTA_ANULACAO_TOLERANTE.search(limpo):
-        return True
-    # Fallback: título "puro" sem a palavra NOTA (layout antigo, se existir)
-    return bool(re.search(PADRAO_TITULO_ANULACAO, texto[:400], re.IGNORECASE))
-
-
-def _pagina_e_inicio_nota_complementacao(texto):
-    limpo = _normalizar_para_fuzzy(texto[:400])
-    if _EXCLUI_AUTORIZACAO_COMPLEMENTACAO in limpo:
-        return False
-    if _NOTA_COMPLEMENTACAO_TOLERANTE.search(limpo):
-        return True
-    return bool(re.search(PADRAO_TITULO_COMPLEMENTACAO, texto[:400], re.IGNORECASE))
-
-
 MODOS_VALIDOS = ("principal", "AE", "EC", "EE", "EG")
 
 
@@ -299,10 +258,10 @@ def pagina_e_inicio_de_documento(texto, modo="principal", pagina=None):
         return False
     
     if modo == "AE":
-        return _pagina_e_inicio_nota_anulacao(texto)
+        return bool(re.search(PADRAO_TITULO_ANULACAO, texto, re.IGNORECASE))
 
     if modo == "EC":
-        return _pagina_e_inicio_nota_complementacao(texto)
+        return bool(re.search(PADRAO_TITULO_COMPLEMENTACAO, texto, re.IGNORECASE))
 
     if modo == "EE":
         return bool(re.search(
