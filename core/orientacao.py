@@ -10,9 +10,21 @@ Como funciona:
      (0, 90, 180 ou 270) e com que confiança.
   3. Se a confiança for baixa (página em branco, pouco texto), NÃO gira:
      apenas registra no relatório para revisão manual.
-  4. Se alguma página foi girada, gera uma CÓPIA corrigida numa pasta
-     temporária (mesmo nome do arquivo). O original nunca é alterado.
-     Se nada precisou girar, devolve o próprio caminho original.
+
+DUAS FORMAS DE USO:
+
+  - detectar_angulos_lote(caminho_pdf)  <-- USADA PELO separador_lote.py
+    Só ANALISA o PDF e devolve {indice_da_pagina: graus}. Não escreve
+    nenhum arquivo. O separador aplica o giro ao montar cada documento
+    (pagina.rotate), então o arquivo temporário é gravado UMA vez só,
+    já correto, e nada mexe nele até o rename final.
+
+  - corrigir_orientacao_pdf / corrigir_orientacao_no_lugar
+    Versões que geram/substituem arquivo em disco. Mantidas para uso
+    avulso (teste pela linha de comando), mas NÃO devem ser chamadas
+    no meio do fluxo do separador: reescrever o temporário e trocá-lo
+    com os.replace deixa o arquivo sujeito a trava do Windows
+    (antivírus/indexador) e faz o rename final falhar.
 
 Requisitos: pdfplumber, pypdf, pytesseract, Pillow e o arquivo
 osd.traineddata dentro da pasta tessdata do Tesseract.
@@ -80,6 +92,60 @@ def _angulo_de_correcao(imagem):
     return angulo
 
 
+def detectar_angulos_lote(caminho_pdf):
+    """
+    Analisa todas as páginas do PDF (sem escrever NENHUM arquivo) e diz
+    quais precisam girar.
+
+    Retorna (angulos, relatorio), onde:
+      - angulos: {indice_da_pagina (0-based): graus (90/180/270)}
+        só com as páginas que precisam girar;
+      - relatorio: {"giradas": [(pagina, graus), ...],
+                    "sem_certeza": [pagina, ...],
+                    "indeterminadas": [pagina, ...]}
+        (números de página começando em 1; "sem_certeza" lista só as
+        páginas geometricamente em paisagem que o OSD não conseguiu
+        decidir; "indeterminadas" é qualquer página em que o OSD não
+        decidiu - serve só para diagnóstico).
+        Se algo falhar de forma geral, o relatório ganha "erro": True e
+        os ângulos já detectados até ali são mantidos.
+
+    NUNCA levanta exceção: no pior caso devolve ({}, relatorio) e o
+    separador segue sem girar nada.
+    """
+    angulos = {}
+    relatorio = {"giradas": [], "sem_certeza": [], "indeterminadas": []}
+
+    try:
+        leitor = PdfReader(caminho_pdf)
+        with pdfplumber.open(caminho_pdf) as pdf:
+            for indice, pagina_plumber in enumerate(pdf.pages):
+                numero = indice + 1
+
+                try:
+                    imagem = pagina_plumber.to_image(
+                        resolution=RESOLUCAO_OSD
+                    ).original
+                    angulo = _angulo_de_correcao(imagem)
+                except Exception:
+                    angulo = None
+
+                if angulo is None:
+                    relatorio["indeterminadas"].append(numero)
+                    try:
+                        if _eh_paisagem(leitor.pages[indice]):
+                            relatorio["sem_certeza"].append(numero)
+                    except Exception:
+                        pass
+                elif angulo != 0:
+                    angulos[indice] = angulo
+                    relatorio["giradas"].append((numero, angulo))
+    except Exception:
+        relatorio["erro"] = True
+
+    return angulos, relatorio
+
+
 def corrigir_orientacao_pdf(caminho_pdf):
     """
     Analisa todas as páginas do PDF e gira as que estiverem de lado.
@@ -91,6 +157,8 @@ def corrigir_orientacao_pdf(caminho_pdf):
                     "sem_certeza": [pagina, ...]}
         (números de página começando em 1; "sem_certeza" lista só as
         páginas geometricamente em paisagem que o OSD não conseguiu decidir)
+
+    Uso avulso (teste). O separador_lote.py usa detectar_angulos_lote.
     """
     # "indeterminadas": QUALQUER página em que o OSD não decidiu (inclui
     # páginas em retrato e em branco) - serve só para diagnóstico.
@@ -130,11 +198,11 @@ def corrigir_orientacao_pdf(caminho_pdf):
 
 def corrigir_orientacao_no_lugar(caminho_pdf):
     """
-    Versão para o fluxo do separador: corrige o arquivo NO PRÓPRIO CAMINHO
-    (útil para os temporários .tmp_separando_*.pdf, que são descartáveis).
-    A cópia corrigida é gravada ao lado do arquivo (mesma pasta/unidade) e
-    só então substitui o original, com os.replace. Retorna o relatório.
-    Nunca levanta exceção: se algo falhar, o arquivo fica como estava.
+    Corrige o arquivo NO PRÓPRIO CAMINHO (grava uma cópia ao lado e troca
+    com os.replace). Retorna o relatório. Nunca levanta exceção.
+
+    ATENÇÃO: não usar no meio do fluxo do separador (ver docstring do
+    módulo) - o separador usa detectar_angulos_lote.
     """
     try:
         corrigido, relatorio = corrigir_orientacao_pdf(caminho_pdf)

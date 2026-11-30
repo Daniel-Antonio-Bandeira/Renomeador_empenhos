@@ -47,12 +47,22 @@ isolarmos a causa com segurança.
 DETECÇÃO MULTI-SINAL:
 O motor de detecção combina múltiplos sinais (regex, posição, layout)
 com votação ponderada para maior robustez contra OCR corrompido.
+
+CORREÇÃO DE ORIENTAÇÃO (páginas escaneadas "de lado"):
+Os ângulos são detectados UMA vez, no lote inteiro, ANTES de montar os
+documentos (orientacao.detectar_angulos_lote - só analisa, não escreve
+arquivo). O giro é aplicado em memória ao montar cada documento, então
+cada arquivo temporário é gravado uma única vez, já correto, e não é
+mais tocado até o rename final para DOC_XXXX.pdf. (Reescrever o
+temporário e trocá-lo com os.replace no meio do caminho deixava o
+arquivo sujeito a trava do Windows e fazia o rename final falhar.)
 """
 
 import os
 import re
 import pdfplumber
 import unicodedata
+import uuid 
 from difflib import SequenceMatcher
 
 from pypdf import PdfReader, PdfWriter
@@ -62,7 +72,7 @@ log = logging.getLogger(__name__)
 from .config import PADRAO_TITULO_ANULACAO, PADRAO_TITULO_COMPLEMENTACAO
 from .contador_minuta import obter_proxima_minuta, registrar_minutas_usadas
 from utils.arquivo import remover_com_retry, renomear_com_retry
-from core.orientacao import corrigir_orientacao_no_lugar
+from core.orientacao import detectar_angulos_lote
 #from detection_engine import pagina_e_inicio_de_documento
 
 _ALVO_CABECALHO_EMPENHO_PARCELA = "EMPENHOPARCELA"
@@ -276,6 +286,8 @@ def pagina_e_inicio_de_documento(texto, modo="principal", pagina=None):
             texto,
             re.IGNORECASE,
         ))
+
+
 def agrupar_paginas_por_documento(caminho_pdf_lote, modo="principal"):
     """
     Lê o PDF de lote página por página e agrupa em documentos, usando
@@ -348,11 +360,29 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
     existe risco de tentar sobrescrever um arquivo que ainda está sendo
     lido.
 
+    ORIENTAÇÃO: páginas escaneadas "de lado" são giradas em memória ao
+    montar cada documento (ver docstring do módulo). Se a detecção
+    falhar por qualquer motivo, o lote é separado normalmente, só sem
+    girar nada.
+
     Retorna a lista de caminhos dos PDFs individuais gerados, na ordem
     em que os documentos apareceram no lote original.
     """
     grupos = agrupar_paginas_por_documento(caminho_pdf_lote, modo=modo)
     os.makedirs(pasta_saida, exist_ok=True)
+
+    # Detecta, UMA vez e sem escrever nenhum arquivo, quais páginas do
+    # lote precisam girar. Nunca levanta exceção (no pior caso: {}).
+    angulos, rel_orientacao = detectar_angulos_lote(caminho_pdf_lote)
+    if rel_orientacao["giradas"]:
+        log.info(f"Orientação corrigida no lote {os.path.basename(caminho_pdf_lote)}: "
+                 f"{rel_orientacao['giradas']}")
+    if rel_orientacao["sem_certeza"]:
+        log.warning(f"Página(s) em paisagem sem certeza no lote "
+                    f"{os.path.basename(caminho_pdf_lote)}: {rel_orientacao['sem_certeza']}")
+    if rel_orientacao.get("erro"):
+        log.warning(f"Detecção de orientação falhou no lote "
+                    f"{os.path.basename(caminho_pdf_lote)}; seguindo sem girar páginas.")
 
     temporarios = []
     with open(caminho_pdf_lote, "rb") as arquivo_lote:
@@ -360,20 +390,18 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
         for numero, indices_paginas in enumerate(grupos, start=1):
             writer = PdfWriter()
             for indice in indices_paginas:
-                writer.add_page(reader.pages[indice])
+                pagina = reader.pages[indice]
+                if indice in angulos:
+                    pagina.rotate(angulos[indice])  # pypdf gira no sentido horário
+                writer.add_page(pagina)
 
             caminho_tmp = os.path.join(
-                pasta_saida, f".tmp_separando_{os.getpid()}_{numero:04d}.pdf"
+                pasta_saida,
+                f".tmp_separando_{os.getpid()}_{uuid.uuid4().hex[:8]}_{numero:04d}.pdf",
             )
             with open(caminho_tmp, "wb") as saida_tmp:
                 writer.write(saida_tmp)
             temporarios.append(caminho_tmp)
-
-            rel = corrigir_orientacao_no_lugar(caminho_tmp)
-            if rel["giradas"]:
-                log.info(f"Orientação corrigida em {os.path.basename(caminho_tmp)}: {rel['giradas']}")
-            if rel["sem_certeza"]:
-                log.warning(f"Página(s) em paisagem sem certeza em {os.path.basename(caminho_tmp)}: {rel['sem_certeza']}")
 
     if remover_original:
         try:
@@ -397,7 +425,14 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
             caminho_saida = os.path.join(pasta_saida, nome_saida)
 
         # ANTES: os.replace(caminho_tmp, caminho_saida)
-        if not renomear_com_retry(caminho_tmp, caminho_saida):
+        try:
+            renomeou = renomear_com_retry(caminho_tmp, caminho_saida)
+        except Exception as erro:
+            log.error(f"Erro ao renomear {caminho_tmp} -> {caminho_saida}: {erro!r}")
+            raise
+        if not renomeou:
+            log.error(f"Falha ao renomear (arquivo travado): {caminho_tmp} -> {caminho_saida}. "
+                      f"Os temporários .tmp_separando_* restantes contêm os documentos - NÃO apague.")
             raise OSError(f"Falha ao mover temporário para final (travado): {caminho_tmp} -> {caminho_saida}")
         caminhos_gerados.append(caminho_saida)
 

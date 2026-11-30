@@ -161,6 +161,8 @@ class VigiaDePasta(FileSystemEventHandler):
         nome_arquivo = os.path.basename(caminho_arquivo)
         if not nome_arquivo.lower().endswith(".pdf"):
             return
+        if nome_arquivo.startswith(".tmp_separando_"):
+            return  # temporário do separador: quem cuida dele é o separador, não o monitor
         if PADRAO_ARQUIVO_JA_PROCESSADO.match(nome_arquivo):
             return  # já é um nome que o programa mesmo gerou, ignora
 
