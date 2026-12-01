@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Renomeador de Empenhos</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/ferramentas.css">
+</head>
+<body>
+  <header class="topo">
+    <div class="marca">
+      <span class="marca-nome">Renomeador de Empenhos</span>
+      <span class="marca-sub">Prefeitura de Monte Santo de Minas</span>
+    </div>
+    <nav class="topo-acoes" aria-label="Seções">
+      <button id="aba-monitor" class="btn btn-aba ativo" type="button" aria-pressed="true">Monitoramento</button>
+      <button id="aba-ferramentas" class="btn btn-aba" type="button" aria-pressed="false">Ferramentas de PDF</button>
+    </nav>
+    <div class="topo-acoes">
+      <span id="pill" class="pill pill-parado"><span class="pill-ponto"></span><span id="pill-texto">Carregando…</span></span>
+      <button id="btn-encerrar" class="btn btn-quieto" type="button">Encerrar programa</button>
+    </div>
+  </header>
+
+  <main id="app" class="conteudo"></main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+  <script src="/static/ferramentas.js"></script>
+</body>
+</html>

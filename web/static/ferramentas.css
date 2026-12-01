@@ -1,0 +1,116 @@
+/* Renomeador de Empenhos - estilos da aba Ferramentas.
+   Usa as variáveis de cor definidas em style.css (claro/escuro). */
+
+.btn-aba { font-weight: 500; color: var(--texto-suave); }
+.btn-aba.ativo {
+  color: var(--destaque);
+  border-color: var(--destaque);
+  background: var(--superficie-2);
+  font-weight: 700;
+}
+
+.ferr-abas { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+
+.ferr-area { margin-top: 16px; }
+.ferr-area .pdf { height: calc(100vh - 330px); min-height: 420px; }
+.ferr-area .lista { max-height: none; }
+
+/* ---------- juntar ---------- */
+.juntar-grade { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 16px; align-items: start; }
+.juntar-grade .cartao + .cartao { margin-top: 0; }
+textarea.campo { resize: vertical; min-height: 72px; }
+
+.lista-juntar { max-height: 360px; margin-bottom: 4px; }
+.item-juntar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.item-ordem {
+  min-width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--superficie-2);
+  color: var(--texto-suave);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.item-info { min-width: 0; }
+.item-acoes { display: flex; gap: 6px; align-items: center; }
+
+@media (max-width: 860px) {
+  .ferr-area .pdf { height: 60vh; }
+  .juntar-grade { grid-template-columns: 1fr; }
+  .item-juntar { grid-template-columns: auto minmax(0, 1fr); }
+  .item-acoes { grid-column: 1 / -1; }
+}
+
+/* ---------- dividir: escolher arquivo e intervalos ---------- */
+.linha-campo { display: flex; gap: 8px; align-items: center; }
+.linha-campo .campo { flex: 1; min-width: 0; }
+
+.titulo-secao { margin: 18px 0 4px; font-size: 14px; }
+.intervalos { max-height: 46vh; overflow: auto; padding: 0 2px 2px; }
+.intervalo {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--borda);
+  border-radius: 6px;
+  background: var(--superficie);
+}
+.intervalo.invalido { border-color: var(--erro); }
+.intervalo-topo { display: flex; justify-content: space-between; align-items: center; min-height: 30px; }
+.intervalo-campos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
+.campo-num { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: var(--texto-suave); }
+.campo-num .campo { text-align: right; }
+.intervalo-erro { margin: 8px 0 0; font-size: 12px; color: var(--erro); }
+.intervalo-erro:empty { display: none; }
+.btn-add { width: 100%; margin-top: 12px; color: var(--destaque); border-color: var(--destaque); }
+
+/* ---------- girar páginas ---------- */
+.atalhos-giro { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; }
+.grade-paginas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 8px;
+  max-height: 46vh;
+  overflow: auto;
+  padding: 2px;
+  margin-top: 8px;
+}
+.pg-cartao {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 6px;
+  border: 1px solid var(--borda);
+  border-radius: 6px;
+  background: var(--superficie);
+}
+.pg-cartao.girada { border-color: var(--destaque); background: var(--superficie-2); }
+.pg-caixa { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; }
+.pg-forma {
+  position: relative;
+  background: var(--superficie);
+  border: 1.5px solid var(--texto-suave);
+  border-radius: 2px;
+  transition: transform .15s;
+}
+.pg-cartao.girada .pg-forma { border-color: var(--destaque); }
+.pg-topo {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 6px solid var(--destaque);
+  transform: translateX(-50%);
+}
+.pg-numero { font-size: 12px; font-weight: 600; }
+.pg-rotulo { min-height: 14px; font-size: 11px; font-weight: 700; color: var(--destaque); }
+.pg-botoes { display: flex; gap: 4px; }
+.pg-botoes .btn { padding: 2px 10px; font-size: 15px; line-height: 1.2; }
+@media (prefers-reduced-motion: reduce) { .pg-forma { transition: none; } }

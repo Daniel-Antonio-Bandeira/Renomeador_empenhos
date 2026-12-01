@@ -10,7 +10,7 @@ import re
 
 import pdfplumber
 
-from config import (
+from .config import (
     CAMPOS_SEM_ZERO_ESQUERDA,
     PADRAO_TITULO_ANULACAO,
     PADRAO_TITULO_COMPLEMENTACAO,

@@ -17,8 +17,8 @@ import time
 
 from watchdog.events import FileSystemEventHandler
 from utils.arquivo import aguardar_arquivo_livre
-from config import PADRAO_ARQUIVO_JA_PROCESSADO
-from separador_lote import agrupar_paginas_por_documento, separar_pdf_em_documentos
+from core.config import PADRAO_ARQUIVO_JA_PROCESSADO
+from core.separador_lote import agrupar_paginas_por_documento, separar_pdf_em_documentos
 
 log = logging.getLogger(__name__)
 
@@ -193,6 +193,8 @@ class VigiaDePasta(FileSystemEventHandler):
         nome_arquivo = os.path.basename(caminho_arquivo)
         if not nome_arquivo.lower().endswith(".pdf"):
             return
+        if nome_arquivo.startswith(".tmp_separando_"):
+            return  # temporário do separador: quem cuida dele é o separador, não o monitor
         if PADRAO_ARQUIVO_JA_PROCESSADO.match(nome_arquivo):
             return  # já é um nome que o programa mesmo gerou, ignora
         caminho_abs = os.path.abspath(caminho_arquivo)

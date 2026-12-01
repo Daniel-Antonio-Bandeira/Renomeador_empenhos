@@ -8,8 +8,8 @@ dos valores extraídos/confirmados.
 import os
 import re
 
-from config import CODIGO_FIXO_POR_TIPO_DOCUMENTO, CODIGO_POR_TIPO_TEXTO, PADRAO_PREFIXO
-from extracao import normalizar_tipo_texto
+from .config import CODIGO_FIXO_POR_TIPO_DOCUMENTO, CODIGO_POR_TIPO_TEXTO, PADRAO_PREFIXO
+from .extracao import normalizar_tipo_texto
 
 
 def obter_prefixo(nome_arquivo):

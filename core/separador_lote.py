@@ -47,6 +47,15 @@ isolarmos a causa com segurança.
 DETECÇÃO MULTI-SINAL:
 O motor de detecção combina múltiplos sinais (regex, posição, layout)
 com votação ponderada para maior robustez contra OCR corrompido.
+
+CORREÇÃO DE ORIENTAÇÃO (páginas escaneadas "de lado"):
+Os ângulos são detectados UMA vez, no lote inteiro, ANTES de montar os
+documentos (orientacao.detectar_angulos_lote - só analisa, não escreve
+arquivo). O giro é aplicado em memória ao montar cada documento, então
+cada arquivo temporário é gravado uma única vez, já correto, e não é
+mais tocado até o rename final para DOC_XXXX.pdf. (Reescrever o
+temporário e trocá-lo com os.replace no meio do caminho deixava o
+arquivo sujeito a trava do Windows e fazia o rename final falhar.)
 """
 
 import os
@@ -55,6 +64,7 @@ import tempfile
 import threading
 import pdfplumber
 import unicodedata
+import uuid 
 from difflib import SequenceMatcher
 
 from pypdf import PdfReader, PdfWriter
@@ -62,9 +72,10 @@ import logging
 log = logging.getLogger(__name__)
 _LOCK_SEPARACAO = threading.Lock()
 
-from config import PADRAO_TITULO_ANULACAO, PADRAO_TITULO_COMPLEMENTACAO
-from contador_minuta import obter_proxima_minuta, registrar_minutas_usadas
+from .config import PADRAO_TITULO_ANULACAO, PADRAO_TITULO_COMPLEMENTACAO
+from .contador_minuta import obter_proxima_minuta, registrar_minutas_usadas
 from utils.arquivo import remover_com_retry, renomear_com_retry
+from core.orientacao import detectar_angulos_lote
 #from detection_engine import pagina_e_inicio_de_documento
 
 _ALVO_CABECALHO_EMPENHO_PARCELA = "EMPENHOPARCELA"
@@ -278,6 +289,8 @@ def pagina_e_inicio_de_documento(texto, modo="principal", pagina=None):
             texto,
             re.IGNORECASE,
         ))
+
+
 def agrupar_paginas_por_documento(caminho_pdf_lote, modo="principal"):
     """
     Lê o PDF de lote página por página e agrupa em documentos, usando
@@ -350,6 +363,11 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
     Se alguma etapa falhar, as saídas parciais são limpas e o original
     permanece disponível.
 
+    ORIENTAÇÃO: páginas escaneadas "de lado" são giradas em memória ao
+    montar cada documento (ver docstring do módulo). Se a detecção
+    falhar por qualquer motivo, o lote é separado normalmente, só sem
+    girar nada.
+
     Retorna a lista de caminhos dos PDFs individuais gerados, na ordem
     em que os documentos apareceram no lote original.
     """
@@ -358,10 +376,39 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
         if not grupos:
             return []
 
-        os.makedirs(pasta_saida, exist_ok=True)
-        temporarios = []
-        caminhos_gerados = []
+    # Detecta, UMA vez e sem escrever nenhum arquivo, quais páginas do
+    # lote precisam girar. Nunca levanta exceção (no pior caso: {}).
+    angulos, rel_orientacao = detectar_angulos_lote(caminho_pdf_lote)
+    if rel_orientacao["giradas"]:
+        log.info(f"Orientação corrigida no lote {os.path.basename(caminho_pdf_lote)}: "
+                 f"{rel_orientacao['giradas']}")
+    if rel_orientacao["sem_certeza"]:
+        log.warning(f"Página(s) em paisagem sem certeza no lote "
+                    f"{os.path.basename(caminho_pdf_lote)}: {rel_orientacao['sem_certeza']}")
+    if rel_orientacao.get("erro"):
+        log.warning(f"Detecção de orientação falhou no lote "
+                    f"{os.path.basename(caminho_pdf_lote)}; seguindo sem girar páginas.")
 
+    temporarios = []
+    with open(caminho_pdf_lote, "rb") as arquivo_lote:
+        reader = PdfReader(arquivo_lote)
+        for numero, indices_paginas in enumerate(grupos, start=1):
+            writer = PdfWriter()
+            for indice in indices_paginas:
+                pagina = reader.pages[indice]
+                if indice in angulos:
+                    pagina.rotate(angulos[indice])  # pypdf gira no sentido horário
+                writer.add_page(pagina)
+
+            caminho_tmp = os.path.join(
+                pasta_saida,
+                f".tmp_separando_{os.getpid()}_{uuid.uuid4().hex[:8]}_{numero:04d}.pdf",
+            )
+            with open(caminho_tmp, "wb") as saida_tmp:
+                writer.write(saida_tmp)
+            temporarios.append(caminho_tmp)
+
+    if remover_original:
         try:
             with open(caminho_pdf_lote, "rb") as arquivo_lote:
                 reader = PdfReader(arquivo_lote)
@@ -401,13 +448,17 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
                 caminhos_gerados.append(caminho_saida)
                 numero += 1
 
-            ultimo_numero_usado = numero - 1
-            registrar_minutas_usadas(
-                pasta_saida,
-                primeiro_numero,
-                quantidade=ultimo_numero_usado - primeiro_numero + 1,
-                digitos=digitos,
-            )
+        # ANTES: os.replace(caminho_tmp, caminho_saida)
+        try:
+            renomeou = renomear_com_retry(caminho_tmp, caminho_saida)
+        except Exception as erro:
+            log.error(f"Erro ao renomear {caminho_tmp} -> {caminho_saida}: {erro!r}")
+            raise
+        if not renomeou:
+            log.error(f"Falha ao renomear (arquivo travado): {caminho_tmp} -> {caminho_saida}. "
+                      f"Os temporários .tmp_separando_* restantes contêm os documentos - NÃO apague.")
+            raise OSError(f"Falha ao mover temporário para final (travado): {caminho_tmp} -> {caminho_saida}")
+        caminhos_gerados.append(caminho_saida)
 
             if remover_original and not remover_com_retry(caminho_pdf_lote):
                 if os.path.exists(caminho_pdf_lote):
@@ -416,25 +467,4 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
                         f"{caminho_pdf_lote}"
                     )
 
-            return caminhos_gerados
-        except Exception:
-            if not remover_original or os.path.exists(caminho_pdf_lote):
-                for caminho_gerado in caminhos_gerados:
-                    try:
-                        os.remove(caminho_gerado)
-                    except OSError:
-                        log.exception(
-                            "Não foi possível limpar saída parcial: %s",
-                            caminho_gerado,
-                        )
-            raise
-        finally:
-            for caminho_tmp in temporarios:
-                if os.path.exists(caminho_tmp):
-                    try:
-                        os.remove(caminho_tmp)
-                    except OSError:
-                        log.exception(
-                            "Não foi possível limpar arquivo temporário: %s",
-                            caminho_tmp,
-                        )
+    return caminhos_gerados
