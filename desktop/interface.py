@@ -53,6 +53,7 @@ class App:
 
         self.fila_arquivos = queue.Queue()
         self.observer = None
+        self.vigia = None
         self.pasta_monitorada = None
         self.processando_da_fila = False
         self.modo_auto = False
@@ -309,6 +310,7 @@ class App:
             self.observer.join()
 
         handler = VigiaDePasta(self.fila_arquivos, modo_lote=self.modo_lote)
+        self.vigia = handler
         self.observer = Observer()
         self.observer.schedule(handler, pasta, recursive=False)
         self.observer.start()
@@ -320,6 +322,7 @@ class App:
             self.observer.stop()
             self.observer.join()
             self.observer = None
+        self.vigia = None
         self.pasta_monitorada = None
         self.modo_auto = False
         self.pendentes = []
@@ -571,7 +574,19 @@ class App:
                         caminho = self.fila_arquivos.get_nowait()
                     except queue.Empty:
                         break
-                    self._processar_arquivo_auto(caminho)
+                    motivo_revisao = (
+                        self.vigia.consumir_motivo_revisao(caminho)
+                        if self.vigia is not None
+                        else None
+                    )
+                    if motivo_revisao:
+                        self._log_auto(
+                            f"⚠ {os.path.basename(caminho)} precisa de revisão "
+                            f"({motivo_revisao})"
+                        )
+                        self._adicionar_pendente(caminho, motivo_revisao)
+                    else:
+                        self._processar_arquivo_auto(caminho)
         else:
             # Só processa um arquivo por vez. Se já tiver uma confirmação
             # aberta, não faz nada agora - o próximo ciclo tenta de novo.
@@ -583,6 +598,19 @@ class App:
 
                 if caminho is not None:
                     self.processando_da_fila = True
+                    motivo_revisao = (
+                        self.vigia.consumir_motivo_revisao(caminho)
+                        if self.vigia is not None
+                        else None
+                    )
+                    if motivo_revisao:
+                        messagebox.showwarning(
+                            "PDF precisa de conferência",
+                            f"{os.path.basename(caminho)} tem várias páginas, "
+                            "mas não foi possível identificar cortes com "
+                            "segurança. Confira se é um documento único antes "
+                            "de confirmar a renomeação.",
+                        )
                     if hasattr(self, "status_var"):
                         self.status_var.set(
                             f"Novo arquivo detectado: {os.path.basename(caminho)}"
@@ -738,17 +766,21 @@ class App:
         pasta = os.path.dirname(self.caminho_pdf)
         novo_caminho = os.path.join(pasta, novo_nome)
 
-        if os.path.exists(novo_caminho):
+        destino_existia = os.path.exists(novo_caminho)
+        substituir = False
+        if destino_existia:
             resposta = messagebox.askyesno(
                 "Arquivo já existe",
                 f"Já existe um arquivo chamado:\n{novo_nome}\n\nDeseja sobrescrever?",
             )
             if not resposta:
                 return
+            substituir = True
 
         try:
-            # ANTES: os.rename(self.caminho_pdf, novo_caminho)
-            if not renomear_com_retry(self.caminho_pdf, novo_caminho):
+            if not renomear_com_retry(
+                self.caminho_pdf, novo_caminho, substituir=substituir
+            ):
                 raise OSError(f"Arquivo permaneceu travado após múltiplas tentativas: {self.caminho_pdf}")
         except Exception as e:
             messagebox.showerror("Erro ao renomear", f"Não consegui renomear:\n{e}")
