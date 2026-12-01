@@ -194,3 +194,4 @@ cython_debug/
 /testes_locais/
 /dados_teste/
 *.pdf
+web_config.json
