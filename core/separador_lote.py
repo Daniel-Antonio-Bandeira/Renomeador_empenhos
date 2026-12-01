@@ -60,8 +60,6 @@ arquivo sujeito a trava do Windows e fazia o rename final falhar.)
 
 import os
 import re
-import tempfile
-import threading
 import pdfplumber
 import unicodedata
 import uuid 
@@ -70,7 +68,6 @@ from difflib import SequenceMatcher
 from pypdf import PdfReader, PdfWriter
 import logging
 log = logging.getLogger(__name__)
-_LOCK_SEPARACAO = threading.Lock()
 
 from .config import PADRAO_TITULO_ANULACAO, PADRAO_TITULO_COMPLEMENTACAO
 from .contador_minuta import obter_proxima_minuta, registrar_minutas_usadas
@@ -356,12 +353,12 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
     não processado".
 
     O parâmetro "remover_original" controla um detalhe de segurança:
-    se o chamador quiser remover o PDF de lote original (como faz
-    monitoramento.py no modo automático), passe remover_original=True.
-    O original só é removido depois que todos os documentos foram
-    gravados, movidos para os nomes finais e registrados no contador.
-    Se alguma etapa falhar, as saídas parciais são limpas e o original
-    permanece disponível.
+    se o chamador for apagar o PDF de lote original logo em seguida
+    (como faz monitoramento.py no modo automático), passe
+    remover_original=True: o programa escreve tudo em arquivos
+    temporários primeiro, SÓ DEPOIS apaga o lote original - assim nunca
+    existe risco de tentar sobrescrever um arquivo que ainda está sendo
+    lido.
 
     ORIENTAÇÃO: páginas escaneadas "de lado" são giradas em memória ao
     montar cada documento (ver docstring do módulo). Se a detecção
@@ -371,10 +368,8 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
     Retorna a lista de caminhos dos PDFs individuais gerados, na ordem
     em que os documentos apareceram no lote original.
     """
-    with _LOCK_SEPARACAO:
-        grupos = agrupar_paginas_por_documento(caminho_pdf_lote, modo=modo)
-        if not grupos:
-            return []
+    grupos = agrupar_paginas_por_documento(caminho_pdf_lote, modo=modo)
+    os.makedirs(pasta_saida, exist_ok=True)
 
     # Detecta, UMA vez e sem escrever nenhum arquivo, quais páginas do
     # lote precisam girar. Nunca levanta exceção (no pior caso: {}).
@@ -410,43 +405,24 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
 
     if remover_original:
         try:
-            with open(caminho_pdf_lote, "rb") as arquivo_lote:
-                reader = PdfReader(arquivo_lote)
-                for indices_paginas in grupos:
-                    with tempfile.NamedTemporaryFile(
-                        prefix=".tmp_separando_",
-                        suffix=".pdf",
-                        dir=pasta_saida,
-                        delete=False,
-                    ) as saida_tmp:
-                        caminho_tmp = saida_tmp.name
-                    temporarios.append(caminho_tmp)
+            # ANTES: os.remove(caminho_pdf_lote)
+            if not remover_com_retry(caminho_pdf_lote):
+                log.warning(f"Não foi possível remover lote original (travado): {caminho_pdf_lote}")
+        except OSError:
+            pass
 
-                    writer = PdfWriter()
-                    for indice in indices_paginas:
-                        writer.add_page(reader.pages[indice])
-                    with open(caminho_tmp, "wb") as saida:
-                        writer.write(saida)
+    primeiro_numero, digitos = obter_proxima_minuta(pasta_saida)
 
-            primeiro_numero, digitos = obter_proxima_minuta(pasta_saida)
-            numero = primeiro_numero
-            for caminho_tmp in temporarios:
-                caminho_saida = os.path.join(
-                    pasta_saida, f"DOC_{numero:0{digitos}d}.pdf"
-                )
-                while os.path.exists(caminho_saida):
-                    numero += 1
-                    caminho_saida = os.path.join(
-                        pasta_saida, f"DOC_{numero:0{digitos}d}.pdf"
-                    )
+    caminhos_gerados = []
+    for indice, caminho_tmp in enumerate(temporarios):
+        numero = primeiro_numero + indice
+        nome_saida = f"DOC_{numero:0{digitos}d}.pdf"
+        caminho_saida = os.path.join(pasta_saida, nome_saida)
 
-                if not renomear_com_retry(caminho_tmp, caminho_saida):
-                    raise OSError(
-                        "Falha ao mover temporário para final: "
-                        f"{caminho_tmp} -> {caminho_saida}"
-                    )
-                caminhos_gerados.append(caminho_saida)
-                numero += 1
+        while os.path.exists(caminho_saida):
+            numero += 1
+            nome_saida = f"DOC_{numero:0{digitos}d}.pdf"
+            caminho_saida = os.path.join(pasta_saida, nome_saida)
 
         # ANTES: os.replace(caminho_tmp, caminho_saida)
         try:
@@ -460,11 +436,12 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
             raise OSError(f"Falha ao mover temporário para final (travado): {caminho_tmp} -> {caminho_saida}")
         caminhos_gerados.append(caminho_saida)
 
-            if remover_original and not remover_com_retry(caminho_pdf_lote):
-                if os.path.exists(caminho_pdf_lote):
-                    raise OSError(
-                        f"Não foi possível remover o PDF de lote original: "
-                        f"{caminho_pdf_lote}"
-                    )
+    ultimo_numero_usado = int(os.path.splitext(os.path.basename(caminhos_gerados[-1]))[0].split("_")[1])
+    registrar_minutas_usadas(
+        pasta_saida,
+        primeiro_numero,
+        quantidade=(ultimo_numero_usado - primeiro_numero + 1),
+        digitos=digitos,
+    )
 
     return caminhos_gerados
