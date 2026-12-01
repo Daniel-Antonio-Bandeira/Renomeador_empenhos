@@ -11,6 +11,7 @@ from flask import abort, jsonify, request, send_file, send_from_directory
 from core.config import TIPOS_DOCUMENTO
 from core.extracao import extrair_dados
 from core.nomeacao import montar_novo_nome, obter_prefixo
+from web.rotas_ferramentas import registrar_rotas_ferramentas
 from web.state import (
     CAMPOS_INFORMATIVOS,
     MODOS,
@@ -224,3 +225,5 @@ def configurar_rotas(app):
         painel.remover_pendente(id_pendente)
         painel.registrar("info", f"{os.path.basename(p['caminho'])} tirado da lista (o arquivo continua na pasta).")
         return jsonify({"ok": True})
+
+    registrar_rotas_ferramentas(app)

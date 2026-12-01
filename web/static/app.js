@@ -18,6 +18,7 @@ const S = {
   vista: null,         // identifica a tela atual, pra só redesenhar quando muda
   refs: {},            // elementos da tela atual que são atualizados no lugar
   encerrado: false,
+  aba: "monitor",      // aba do topo: "monitor" ou "ferramentas"
 };
 
 /* ---------- utilidades ---------- */
@@ -96,7 +97,8 @@ function renderizar() {
   if (!S.estado) return;
 
   let vista;
-  if (!S.estado.monitorando) { vista = "config"; S.revisaoId = null; }
+  if (S.aba === "ferramentas") vista = "ferramentas";
+  else if (!S.estado.monitorando) { vista = "config"; S.revisaoId = null; }
   else if (S.revisaoId) vista = `revisao:${S.revisaoId}:${S.detalhe ? 1 : 0}`;
   else vista = "painel";
 
@@ -104,9 +106,10 @@ function renderizar() {
     S.vista = vista;
     app.replaceChildren();
     S.refs = {};
-    app.classList.toggle("larga", vista.startsWith("revisao"));
+    app.classList.toggle("larga", vista.startsWith("revisao") || vista === "ferramentas");
     if (vista === "config") montarConfig();
     else if (vista === "painel") montarPainel();
+    else if (vista === "ferramentas") montarFerramentas();
     else montarRevisao();
   }
   if (vista === "painel") atualizarPainel();
