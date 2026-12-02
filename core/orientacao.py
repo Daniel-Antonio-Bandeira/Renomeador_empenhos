@@ -11,6 +11,18 @@ Como funciona:
   3. Se a confiança for baixa (página em branco, pouco texto), NÃO gira:
      apenas registra no relatório para revisão manual.
 
+DESEMPENHO (ajustes de dez/2026):
+  - Cada chamada do Tesseract tem TIMEOUT_OSD: uma página problemática não
+    trava mais o lote inteiro (antes, sem timeout, o programa ficava parado
+    para sempre).
+  - O OSD roda em paralelo (TRABALHADORES_OSD processos do Tesseract ao
+    mesmo tempo). A rasterização continua sequencial (pdfplumber não é
+    thread-safe no mesmo PDF).
+  - O cache de cada página é liberado logo após rasterizar (evita consumo
+    de memória crescente em lotes grandes).
+  - Para desligar a detecção sem mexer no código, coloque no .env:
+        ORIENTACAO_ATIVA=0
+
 DUAS FORMAS DE USO:
 
   - detectar_angulos_lote(caminho_pdf)  <-- USADA PELO separador_lote.py
@@ -34,10 +46,16 @@ no config.py do projeto).
 
 import os
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 import pdfplumber
 import pytesseract
 from pypdf import PdfReader, PdfWriter
+
+# Cada processo do Tesseract usa vários núcleos por conta própria (OpenMP).
+# Como agora rodamos vários em paralelo, limita cada um a 1 thread para não
+# disputar CPU entre si. setdefault: respeita se o usuário já definiu.
+os.environ.setdefault("OMP_THREAD_LIMIT", "1")
 
 # Garante que o pytesseract encontre o tesseract.exe mesmo que este módulo
 # seja importado antes de quem configura o caminho (extracao.py/config.py).
@@ -55,6 +73,19 @@ LIMIAR_CONFIANCA = 2.0
 # Resolução usada só para detectar a orientação. NÃO baixar de 150: a 100 dpi
 # o Tesseract responde "Too few characters" e desiste (testado).
 RESOLUCAO_OSD = 200
+# Tempo máximo (segundos) que o Tesseract pode gastar numa única página.
+# Passou disso, a página é tratada como "sem certeza" e o lote segue.
+TIMEOUT_OSD = 20
+# Quantas páginas o Tesseract analisa ao mesmo tempo.
+TRABALHADORES_OSD = max(1, min(4, os.cpu_count() or 2))
+
+
+def _liberar_cache(pagina_plumber):
+    """Libera o cache de objetos da página (chars, imagens...) do pdfplumber."""
+    try:
+        pagina_plumber.flush_cache()
+    except Exception:
+        pass
 
 
 def _eh_paisagem(pagina_pypdf):
@@ -71,14 +102,16 @@ def _angulo_de_correcao(imagem):
     """
     Pergunta ao Tesseract quantos graus (sentido horário) é preciso girar
     a imagem para o texto ficar em pé. Retorna 0/90/180/270,
-    ou None se não houver certeza.
+    ou None se não houver certeza (inclui timeout).
     """
     try:
         osd = pytesseract.image_to_osd(
-            imagem, output_type=pytesseract.Output.DICT
+            imagem,
+            output_type=pytesseract.Output.DICT,
+            timeout=TIMEOUT_OSD,
         )
     except Exception:
-        # Pouco texto, página em branco, osd.traineddata ausente etc.
+        # Pouco texto, página em branco, osd.traineddata ausente, timeout etc.
         return None
 
     try:
@@ -109,6 +142,7 @@ def detectar_angulos_lote(caminho_pdf):
         decidiu - serve só para diagnóstico).
         Se algo falhar de forma geral, o relatório ganha "erro": True e
         os ângulos já detectados até ali são mantidos.
+        Se ORIENTACAO_ATIVA=0, devolve ({}, relatorio) com "desativada": True.
 
     NUNCA levanta exceção: no pior caso devolve ({}, relatorio) e o
     separador segue sem girar nada.
@@ -116,30 +150,56 @@ def detectar_angulos_lote(caminho_pdf):
     angulos = {}
     relatorio = {"giradas": [], "sem_certeza": [], "indeterminadas": []}
 
+    if os.environ.get("ORIENTACAO_ATIVA", "1").strip() == "0":
+        relatorio["desativada"] = True
+        return angulos, relatorio
+
+    # Rasteriza em blocos pequenos: o bloco inteiro é analisado em paralelo
+    # e as imagens são descartadas antes do próximo (memória sob controle).
+    tamanho_bloco = TRABALHADORES_OSD * 2
+
     try:
         leitor = PdfReader(caminho_pdf)
-        with pdfplumber.open(caminho_pdf) as pdf:
-            for indice, pagina_plumber in enumerate(pdf.pages):
-                numero = indice + 1
+        with pdfplumber.open(caminho_pdf) as pdf, \
+                ThreadPoolExecutor(max_workers=TRABALHADORES_OSD) as pool:
+            total = len(pdf.pages)
 
-                try:
-                    imagem = pagina_plumber.to_image(
-                        resolution=RESOLUCAO_OSD
-                    ).original
-                    angulo = _angulo_de_correcao(imagem)
-                except Exception:
-                    angulo = None
+            for inicio in range(0, total, tamanho_bloco):
+                fim = min(inicio + tamanho_bloco, total)
 
-                if angulo is None:
-                    relatorio["indeterminadas"].append(numero)
+                # 1) rasteriza o bloco (sequencial) e dispara o OSD (paralelo)
+                futuros = {}
+                for indice in range(inicio, fim):
+                    pagina_plumber = pdf.pages[indice]
                     try:
-                        if _eh_paisagem(leitor.pages[indice]):
-                            relatorio["sem_certeza"].append(numero)
+                        imagem = pagina_plumber.to_image(
+                            resolution=RESOLUCAO_OSD
+                        ).original
                     except Exception:
-                        pass
-                elif angulo != 0:
-                    angulos[indice] = angulo
-                    relatorio["giradas"].append((numero, angulo))
+                        imagem = None
+                    _liberar_cache(pagina_plumber)
+                    if imagem is not None:
+                        futuros[indice] = pool.submit(_angulo_de_correcao, imagem)
+
+                # 2) coleta os resultados do bloco, na ordem das páginas
+                for indice in range(inicio, fim):
+                    numero = indice + 1
+                    futuro = futuros.get(indice)
+                    try:
+                        angulo = futuro.result() if futuro is not None else None
+                    except Exception:
+                        angulo = None
+
+                    if angulo is None:
+                        relatorio["indeterminadas"].append(numero)
+                        try:
+                            if _eh_paisagem(leitor.pages[indice]):
+                                relatorio["sem_certeza"].append(numero)
+                        except Exception:
+                            pass
+                    elif angulo != 0:
+                        angulos[indice] = angulo
+                        relatorio["giradas"].append((numero, angulo))
     except Exception:
         relatorio["erro"] = True
 
@@ -174,6 +234,7 @@ def corrigir_orientacao_pdf(caminho_pdf):
 
             imagem = pagina_plumber.to_image(resolution=RESOLUCAO_OSD).original
             angulo = _angulo_de_correcao(imagem)
+            _liberar_cache(pagina_plumber)
 
             if angulo is None:
                 relatorio["indeterminadas"].append(numero)

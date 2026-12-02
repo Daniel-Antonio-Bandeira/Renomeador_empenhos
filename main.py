@@ -1,5 +1,5 @@
 """
-Renomeador de Empenhos - Prefeitura de Monte Santo de Minas
+Renomeador de Empenhos 
 --------------------------------------------------------------
 Ponto de entrada do programa. Toda a lógica está separada em módulos:
 

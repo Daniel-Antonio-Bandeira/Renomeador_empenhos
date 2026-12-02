@@ -60,6 +60,7 @@ arquivo sujeito a trava do Windows e fazia o rename final falhar.)
 
 import os
 import re
+import time
 import pdfplumber
 import unicodedata
 import uuid 
@@ -368,7 +369,11 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
     Retorna a lista de caminhos dos PDFs individuais gerados, na ordem
     em que os documentos apareceram no lote original.
     """
+    nome_lote = os.path.basename(caminho_pdf_lote)
+    t0 = time.time()
+    log.info(f"[SEP] {nome_lote}: início (modo={modo})")
     grupos = agrupar_paginas_por_documento(caminho_pdf_lote, modo=modo)
+    log.info(f"[SEP] {nome_lote}: agrupado em {len(grupos)} doc(s) ({time.time()-t0:.1f}s)")
     os.makedirs(pasta_saida, exist_ok=True)
 
     # Detecta, UMA vez e sem escrever nenhum arquivo, quais páginas do
@@ -384,6 +389,7 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
         log.warning(f"Detecção de orientação falhou no lote "
                     f"{os.path.basename(caminho_pdf_lote)}; seguindo sem girar páginas.")
 
+    log.info(f"[SEP] {nome_lote}: orientação concluída ({time.time()-t0:.1f}s)")
     temporarios = []
     with open(caminho_pdf_lote, "rb") as arquivo_lote:
         reader = PdfReader(arquivo_lote)
@@ -403,6 +409,7 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
                 writer.write(saida_tmp)
             temporarios.append(caminho_tmp)
 
+    log.info(f"[SEP] {nome_lote}: {len(temporarios)} temporário(s) gravado(s) ({time.time()-t0:.1f}s)")
     if remover_original:
         try:
             # ANTES: os.remove(caminho_pdf_lote)
@@ -411,6 +418,7 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
         except OSError:
             pass
 
+    log.info(f"[SEP] {nome_lote}: original tratado ({time.time()-t0:.1f}s)")
     primeiro_numero, digitos = obter_proxima_minuta(pasta_saida)
 
     caminhos_gerados = []
@@ -436,6 +444,7 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
             raise OSError(f"Falha ao mover temporário para final (travado): {caminho_tmp} -> {caminho_saida}")
         caminhos_gerados.append(caminho_saida)
 
+    log.info(f"[SEP] {nome_lote}: renomeado(s) ({time.time()-t0:.1f}s)")
     ultimo_numero_usado = int(os.path.splitext(os.path.basename(caminhos_gerados[-1]))[0].split("_")[1])
     registrar_minutas_usadas(
         pasta_saida,
@@ -444,4 +453,5 @@ def separar_pdf_em_documentos(caminho_pdf_lote, pasta_saida, modo="principal", r
         digitos=digitos,
     )
 
+    log.info(f"[SEP] {nome_lote}: fim ({time.time()-t0:.1f}s)")
     return caminhos_gerados

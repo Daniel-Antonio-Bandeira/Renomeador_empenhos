@@ -195,3 +195,4 @@ cython_debug/
 /dados_teste/
 *.pdf
 web_config.json
+.vscode/

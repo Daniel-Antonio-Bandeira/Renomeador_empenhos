@@ -20,8 +20,8 @@ import sys
 
 import pdfplumber
 
-from config import PADRAO_TITULO_ANULACAO, PADRAO_TITULO_COMPLEMENTACAO
-from separador_lote import MODOS_VALIDOS, pagina_e_inicio_de_documento
+from core.config import PADRAO_TITULO_ANULACAO, PADRAO_TITULO_COMPLEMENTACAO
+from core.separador_lote import MODOS_VALIDOS, pagina_e_inicio_de_documento
 
 if len(sys.argv) < 2:
     print('Uso: python diagnostico_separador.py "caminho\\do\\pdf.pdf" [modo] [pagina]')

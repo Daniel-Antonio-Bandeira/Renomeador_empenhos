@@ -10,7 +10,7 @@ COMO USAR:
 
 import sys
 
-from extracao import extrair_dados
+from core.extracao import extrair_dados
 
 if len(sys.argv) < 2:
     print('Uso: python diagnostico_ae.py "caminho\\da\\AE.pdf"')
