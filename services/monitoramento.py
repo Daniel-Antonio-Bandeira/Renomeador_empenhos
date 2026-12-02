@@ -87,6 +87,7 @@ def _separar_se_for_lote(caminho, fila_saida, vigia, modo="principal"):
     por algum erro de leitura), retorna False - quem chamou deve colocar
     o caminho original na fila normalmente.
     """
+    log.info("[MON] %s: agrupando páginas", os.path.basename(caminho))
     try:
         grupos = agrupar_paginas_por_documento(caminho, modo=modo)
     except Exception:
@@ -97,6 +98,7 @@ def _separar_se_for_lote(caminho, fila_saida, vigia, modo="principal"):
         log.exception("Não foi possível verificar se o PDF é um lote: %s", caminho)
         return False
 
+    log.info("[MON] %s: %d documento(s) detectado(s)", os.path.basename(caminho), len(grupos))
     if len(grupos) <= 1:
         if grupos and len(grupos[0]) > 1:
             motivo = (
@@ -109,7 +111,9 @@ def _separar_se_for_lote(caminho, fila_saida, vigia, modo="principal"):
         return False
 
     pasta = os.path.dirname(caminho)
+    log.info("[MON] %s: iniciando separação", os.path.basename(caminho))
     gerados = separar_pdf_em_documentos(caminho, pasta, modo=modo, remover_original=True)
+    log.info("[MON] %s: separação concluída (%d arquivo(s))", os.path.basename(caminho), len(gerados))
 
     for caminho_gerado in gerados:
         vigia._marcar_para_ignorar(caminho_gerado)
@@ -198,8 +202,10 @@ class VigiaDePasta(FileSystemEventHandler):
         if PADRAO_ARQUIVO_JA_PROCESSADO.match(nome_arquivo):
             return  # já é um nome que o programa mesmo gerou, ignora
         caminho_abs = os.path.abspath(caminho_arquivo)
+        log.info("[MON] evento recebido: %s", nome_arquivo)
         with self._lock_processamento:
             if caminho_abs in self._em_processamento:
+                log.info("[MON] %s: ignorado (já em processamento)", nome_arquivo)
                 return
             self._em_processamento.add(caminho_abs)
 
@@ -211,29 +217,37 @@ class VigiaDePasta(FileSystemEventHandler):
         # chegar na hora de decidir se enfileira ou não).
         def esperar_e_enfileirar(caminho):
             try:
+                log.info("[MON] %s: aguardando o arquivo estabilizar", os.path.basename(caminho))
                 if not arquivo_esta_estavel(caminho):
+                    log.info("[MON] %s: ignorado (arquivo não ficou estável/livre)", os.path.basename(caminho))
                     return
                 if not os.path.isfile(caminho):
+                    log.info("[MON] %s: ignorado (arquivo sumiu)", os.path.basename(caminho))
                     return
 
                 stat = os.stat(caminho)
                 assinatura = (stat.st_size, stat.st_mtime_ns)
                 with self._lock_processamento:
                     if self._vistos.get(os.path.abspath(caminho)) == assinatura:
+                        log.info("[MON] %s: ignorado (já visto com mesmo tamanho/data)", os.path.basename(caminho))
                         return
 
                 if self._deve_ignorar(caminho):
+                    log.info("[MON] %s: ignorado (arquivo gerado pelo separador)", os.path.basename(caminho))
                     with self._lock_processamento:
                         self._vistos[os.path.abspath(caminho)] = assinatura
                     return
+                log.info("[MON] %s: verificando se é lote", os.path.basename(caminho))
                 if _separar_se_for_lote(
                     caminho, self.fila_saida, self, modo=self.modo_lote
                 ):
                     with self._lock_processamento:
                         self._vistos[os.path.abspath(caminho)] = assinatura
+                    log.info("[MON] %s: tratado como lote (documentos na fila)", os.path.basename(caminho))
                     return  # já colocou cada documento gerado na fila
 
                 self.fila_saida.put(caminho)
+                log.info("[MON] %s: colocado na fila (não é lote)", os.path.basename(caminho))
                 with self._lock_processamento:
                     self._vistos[os.path.abspath(caminho)] = assinatura
             except Exception:
@@ -256,6 +270,7 @@ class VigiaDePasta(FileSystemEventHandler):
             finally:
                 with self._lock_processamento:
                     self._em_processamento.discard(os.path.abspath(caminho))
+                log.info("[MON] %s: fim do tratamento", os.path.basename(caminho))
 
         threading.Thread(
             target=esperar_e_enfileirar, args=(caminho_arquivo,), daemon=True
