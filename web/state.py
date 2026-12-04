@@ -46,6 +46,9 @@ NOMES_TIPO = {
 CAMPOS_INFORMATIVOS = {"tipo_original"}
 _PROIBIDOS_NOME = re.compile(r'[\\/:*?"<>|]')
 MAX_EVENTOS = 500
+# Varredura automática da pasta (rede de segurança contra avisos perdidos do watchdog)
+INTERVALO_VARREDURA = 20  # segundos entre uma conferência da pasta e outra
+MAX_TENTATIVAS_VARREDURA = 3  # quantas vezes reenviar o mesmo arquivo parado
 
 
 def _pasta_dados():
@@ -87,6 +90,28 @@ def _evitar_renomear_de_novo(vigia, novo_caminho):
 
 def _nome_final_valido(nome):
     return bool(nome) and not _PROIBIDOS_NOME.search(nome) and nome == os.path.basename(nome)
+
+
+def _pdfs_nao_tratados(pasta):
+    """
+    Lista (caminho, chave) dos PDFs da pasta que ainda não têm nome final.
+    A chave (nome, tamanho, data de modificação) identifica o arquivo naquele estado.
+    """
+    achados = []
+    for nome in os.listdir(pasta):
+        if not nome.lower().endswith(".pdf"):
+            continue
+        if nome.startswith(".tmp_separando_"):
+            continue
+        if PADRAO_ARQUIVO_JA_PROCESSADO.match(nome):
+            continue
+        caminho = os.path.join(pasta, nome)
+        try:
+            st = os.stat(caminho)
+        except OSError:
+            continue
+        achados.append((caminho, (nome, st.st_size, st.st_mtime_ns)))
+    return achados
 
 
 class Painel:
@@ -169,6 +194,12 @@ class Painel:
         self.parar(silencioso=True)
         fila = queue.Queue()
         vigia = VigiaDePasta(fila, modo_lote=modo)
+        # PDFs que já estavam na pasta ao ligar o monitoramento: a varredura automática
+        # não mexe neles (igual ao comportamento de antes; só o botão "verificar" os envia).
+        try:
+            base = {chave for _, chave in _pdfs_nao_tratados(pasta)}
+        except OSError:
+            base = set()
         observer = Observer()
         observer.schedule(vigia, pasta, recursive=False)
         observer.start()
@@ -184,6 +215,9 @@ class Painel:
 
         threading.Thread(
             target=self._loop_trabalhador, args=(fila, vigia, parar), daemon=True
+        ).start()
+        threading.Thread(
+            target=self._loop_varredura, args=(vigia, pasta, parar, base), daemon=True
         ).start()
         self.registrar(
             "info",
@@ -220,6 +254,45 @@ class Painel:
             enviados += 1
         self.registrar("info", f"Verificação da pasta: {enviados} arquivo(s) enviado(s) para análise.")
         return enviados
+
+    def _loop_varredura(self, vigia, pasta, parar, base):
+        """
+        Rede de segurança contra avisos perdidos do watchdog (acontece no Windows,
+        principalmente em pasta de rede, depois de muitas operações de arquivo
+        seguidas). A cada INTERVALO_VARREDURA segundos confere a pasta. Um PDF sem
+        nome final, que não estava lá quando o monitoramento começou, que ainda não
+        foi visto pelo programa e que continua parado por duas conferências seguidas
+        é enviado para análise pelo mesmo caminho do aviso normal (mesmos filtros e
+        mesma proteção contra duplicidade).
+        """
+        ja_visto = getattr(vigia, "ja_visto", lambda caminho: False)
+        anterior = set()
+        tentativas = {}
+        while not parar.wait(INTERVALO_VARREDURA):
+            try:
+                atual = set()
+                for caminho, chave in _pdfs_nao_tratados(pasta):
+                    if chave in base or ja_visto(caminho):
+                        continue
+                    atual.add(chave)
+                    if chave not in anterior:
+                        continue  # só age se continuar parado na conferência seguinte
+                    if tentativas.get(chave, 0) >= MAX_TENTATIVAS_VARREDURA:
+                        continue
+                    tentativas[chave] = tentativas.get(chave, 0) + 1
+                    nome = chave[0]
+                    log.info(
+                        "[VARREDURA] %s parado na pasta sem ser tratado; enviando para análise (tentativa %d)",
+                        nome, tentativas[chave],
+                    )
+                    self.registrar(
+                        "aviso",
+                        f"{nome} não tinha sido percebido; enviado pela varredura automática.",
+                    )
+                    vigia._tratar_arquivo_novo(caminho)
+                anterior = atual
+            except Exception:
+                log.exception("Erro na varredura automática da pasta")
 
     def _loop_trabalhador(self, fila, vigia, parar):
         while not parar.is_set():

@@ -122,6 +122,9 @@ def _separar_se_for_lote(caminho, fila_saida, vigia, modo="principal"):
     return True
 
 
+TTL_IGNORAR = 120  # segundos que uma marca "ignorar" continua valendo
+
+
 class VigiaDePasta(FileSystemEventHandler):
     """
     Fica de olho na pasta escolhida. Quando aparece um PDF novo que ainda
@@ -152,7 +155,10 @@ class VigiaDePasta(FileSystemEventHandler):
         super().__init__()
         self.fila_saida = fila_saida
         self.modo_lote = modo_lote
-        self._ignorar = set()
+        # caminho -> momento em que foi marcado. A marca expira (TTL_IGNORAR): antes, se o
+        # aviso do watchdog daquele arquivo nunca chegasse, a marca ficava para sempre e um
+        # lote novo com o MESMO NOME era ignorado em silêncio.
+        self._ignorar = {}
         self._lock_ignorar = threading.Lock()
         self._em_processamento = set()
         self._lock_processamento = threading.Lock()
@@ -169,15 +175,42 @@ class VigiaDePasta(FileSystemEventHandler):
 
     def _marcar_para_ignorar(self, caminho):
         with self._lock_ignorar:
-            self._ignorar.add(os.path.abspath(caminho))
+            self._ignorar[os.path.abspath(caminho)] = time.time()
+
+    def _descartar_marca(self, caminho):
+        """Apaga a marca "ignorar" de um caminho (sem testar a idade dela)."""
+        with self._lock_ignorar:
+            self._ignorar.pop(os.path.abspath(caminho), None)
 
     def _deve_ignorar(self, caminho):
         caminho_abs = os.path.abspath(caminho)
         with self._lock_ignorar:
-            if caminho_abs in self._ignorar:
-                self._ignorar.discard(caminho_abs)
-                return True
-        return False
+            marcado_em = self._ignorar.pop(caminho_abs, None)
+        if marcado_em is None:
+            return False
+        if time.time() - marcado_em > TTL_IGNORAR:
+            log.info("[MON] marca de ignorar antiga descartada: %s", os.path.basename(caminho))
+            return False
+        return True
+
+    def ja_visto(self, caminho):
+        """
+        True se este arquivo já foi tratado/enfileirado antes (mesmo tamanho e mesma
+        data de modificação) ou se foi gerado pelo separador e ainda aguarda a fila.
+        Usado pela varredura automática do painel para não reenviar o que já foi visto.
+        Não "consome" nenhuma marca.
+        """
+        try:
+            stat = os.stat(caminho)
+        except OSError:
+            return True  # sumiu: nada a fazer
+        caminho_abs = os.path.abspath(caminho)
+        with self._lock_ignorar:
+            marcado_em = self._ignorar.get(caminho_abs)
+        if marcado_em is not None and time.time() - marcado_em <= TTL_IGNORAR:
+            return True
+        with self._lock_processamento:
+            return self._vistos.get(caminho_abs) == (stat.st_size, stat.st_mtime_ns)
 
     def on_created(self, event):
         if event.is_directory:
@@ -220,9 +253,15 @@ class VigiaDePasta(FileSystemEventHandler):
                 log.info("[MON] %s: aguardando o arquivo estabilizar", os.path.basename(caminho))
                 if not arquivo_esta_estavel(caminho):
                     log.info("[MON] %s: ignorado (arquivo não ficou estável/livre)", os.path.basename(caminho))
+                    # Se o arquivo sumiu (já foi renomeado pelo painel), a marca "ignorar"
+                    # dele não vai mais ser consumida: apaga, para não bloquear um arquivo
+                    # NOVO que chegue depois com o mesmo nome (ex: DOC_0251 do scanner).
+                    if not os.path.exists(caminho):
+                        self._descartar_marca(caminho)
                     return
                 if not os.path.isfile(caminho):
                     log.info("[MON] %s: ignorado (arquivo sumiu)", os.path.basename(caminho))
+                    self._descartar_marca(caminho)
                     return
 
                 stat = os.stat(caminho)
